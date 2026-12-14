@@ -81,7 +81,7 @@ PROVIDERS = ("groq", "anthropic")
 VLM_PROVIDER = os.getenv("VLM_PROVIDER", "groq").strip().lower()
 
 # Claude settings. Effort "low" keeps a full 19-drawing evaluation (2 passes)
-# around $1-2 on Opus; set ANTHROPIC_EFFORT=medium for more thinking per pass.
+# around $1.50-2.50 on Opus; set ANTHROPIC_EFFORT=medium for more thinking per pass.
 ANTHROPIC_VISION_MODEL = os.getenv("ANTHROPIC_VISION_MODEL", "claude-opus-5-5")
 ANTHROPIC_EFFORT = os.getenv("ANTHROPIC_EFFORT", "low")
 ANTHROPIC_MAX_TOKENS = 16000
