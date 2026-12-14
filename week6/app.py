@@ -1,34 +1,38 @@
 # app.py
-# LLM-CAPP Streamlit UI — Week 6
-# Features:
-#   - Analysis Mode (Route Only / Full Analysis)
-#   - Machine Preference dropdown (Auto / Prefer Lathe / Prefer Milling)
-#   - Color-coded route flow (Lathe=Yellow, Milling=Blue, Shared=Purple)
-#   - INR costs (rate comes from agents.USD_TO_INR)
-#   - Dimension-based time calculation with multi-pass depth
-#   - Time breakdown: Machining + Tool Change + Position Change + Changeover
-#   - Cost breakdown with bar chart
-#   - Pareto front 3D + 2D charts
-#   - NSGA-II convergence chart (hypervolume + best objectives per generation)
-#   - FSM state trace for the selected route
-#   - Per-feature multi-pass agreement + evidence for image-extracted features
-#   - Drawing upload as PNG / JPG / PDF; material, tolerance and dimensions
-#     pre-filled from the drawing's title block (user can still change them)
-#   - Per-operation detail table
+# LLM-CAPP Streamlit dashboard — Week 6
+#
+# Layout
+#   Sidebar   1. Drawing & features  (upload PNG / JPG / PDF and extract, or pick manually)
+#             2. Planning            (analysis mode, machine strategy)
+#             3. Part                (material, tolerance, batch, dimensions)
+#   Landing   system KPIs, pipeline stages, planning model
+#   Results   KPI row, optimal operation sequence, then tabs:
+#               Time & cost  — cycle-time breakdown, unit-cost waterfall, agent scores
+#               Trade-offs   — Pareto front (2D + 3D), route comparison, route table
+#               Optimizer    — NSGA-II evolution and convergence
+#               Validation   — tokens, per-route FSM verdicts, FSM trace of the selected route
+#
+# Charts follow one palette (validated for colour-vision deficiency) and one Plotly
+# template; every chart has a single y-scale.
 
-import streamlit as st
-import sys, os, time
+import html
+import json
+import os
+import sys
+import time
+
 import plotly.graph_objects as go
+import plotly.io as pio
+import streamlit as st
 from dotenv import load_dotenv
+from plotly.subplots import make_subplots
 
 # Load .env from week6 folder
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../week1")))
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../week2")))
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../week3")))
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../week4")))
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../week5")))
+HERE = os.path.dirname(os.path.abspath(__file__))
+for _wk in ("week1", "week2", "week3", "week4", "week5"):
+    sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", _wk)))
 
 from tokenizer import tokenize
 from feature_vocab import GEOMETRY_FEATURES, FEATURE_TO_OPERATIONS, get_machine_type
@@ -40,74 +44,129 @@ from nsga2 import run_nsga2
 from fsm_validator import validate_sequence
 from self_corrector import self_correct
 from precedence_graph import PRECEDENCE_EDGES
+from routes import ALL_OPERATIONS
 from route_builder import (generate_valid_routes, is_complete,
                            LATHE_ONLY_OPS, MILLING_ONLY_OPS)
 
-# ── Page Config ───────────────────────────────────────────────
+try:
+    from llm_planner import MODEL as LLM_MODEL
+except Exception:  # planner unavailable (e.g. no API client installed)
+    LLM_MODEL = ""
+
+CHANGEOVER = "--- Machine Changeover ---"
+REFERENCE_DIMS = {"diameter": 25.0, "length": 50.0, "depth": 20.0, "width": 20.0}
+DATA_DIR = os.path.abspath(os.path.join(HERE, "..", "data"))
+APP_VERSION = "2.1"
+
+# ── Page config ───────────────────────────────────────────────
 st.set_page_config(
-    page_title="LLM-CAPP | Intelligent Process Planning",
-    page_icon="⚙️", layout="wide",
-    initial_sidebar_state="expanded"
+    page_title="LLM-CAPP · Process Planning",
+    page_icon=":material/precision_manufacturing:", layout="wide",
+    initial_sidebar_state="expanded",
 )
 
-# ── CSS ───────────────────────────────────────────────────────
-st.markdown("""<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-.stApp { font-family: 'Inter', sans-serif; }
-.hero-title { font-size: 2rem; font-weight: 700; color: #1a1a2e; margin-bottom: 0; }
-.hero-sub   { font-size: 0.9rem; color: #6b7280; margin-top: 2px; margin-bottom: 14px; }
-.stat-card { background: linear-gradient(135deg, #f8fafc, #e2e8f0);
-    border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; text-align: center; }
-.stat-num  { font-size: 1.7rem; font-weight: 700; color: #0f3460; }
-.stat-lbl  { font-size: 0.72rem; color: #6b7280; text-transform: uppercase;
-    letter-spacing: 0.5px; margin-top: 4px; }
-.step-hdr { background: linear-gradient(90deg, #0f3460, #1a5276); color: white;
-    padding: 9px 16px; border-radius: 10px; font-weight: 600; margin: 12px 0 8px 0; }
-.route-box { background: linear-gradient(135deg, #ecfdf5, #d1fae5);
-    border: 2px solid #34d399; border-radius: 14px; padding: 16px;
-    text-align: center; margin: 8px 0; line-height: 2.2; }
-.lathe-op    { background:#fef3c7; color:#92400e; padding:5px 11px;
-    border-radius:8px; font-size:0.82rem; font-weight:500;
-    display:inline-block; margin:3px 2px; }
-.mill-op     { background:#dbeafe; color:#1e40af; padding:5px 11px;
-    border-radius:8px; font-size:0.82rem; font-weight:500;
-    display:inline-block; margin:3px 2px; }
-.shared-op   { background:#ede9fe; color:#5b21b6; padding:5px 11px;
-    border-radius:8px; font-size:0.82rem; font-weight:500;
-    display:inline-block; margin:3px 2px; }
-.universal-op{ background:#0f3460; color:white; padding:5px 11px;
-    border-radius:8px; font-size:0.82rem; font-weight:500;
-    display:inline-block; margin:3px 2px; }
-.changeover-chip { background:#fef3c7; color:#92400e; padding:5px 11px;
-    border-radius:8px; font-size:0.8rem; font-weight:600;
-    display:inline-block; margin:3px 2px; border:1px dashed #d97706; }
-.arrow { color:#94a3b8; margin:0 3px; }
+# ── Design tokens ─────────────────────────────────────────────
+# Categorical slots 1-3 of the reference palette (passes the all-pairs CVD
+# check); every coloured mark also carries a text label.
+BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
+NEUTRAL = "#8a94a6"
+INK, INK_2, GRID, LINE = "#1b2430", "#5f6b7a", "#eceff3", "#dfe3e8"
+TOTAL_INK = "#3d4754"
+# Sequential blue ramp (steps 250 → 700) for magnitude encodings
+SEQ_BLUE = [[0.0, "#84b9f3"], [0.25, "#519ced"], [0.5, "#257de0"],
+            [0.75, "#1b64be"], [1.0, "#0e3d7e"]]
 
-/* Red Extract Features button */
-section[data-testid="stSidebar"] button,
-section[data-testid="stSidebar"] .stButton button {
-    background-color: #e53935 !important;
-    color: white !important;
-    border: none !important;
-    font-weight: 600 !important;
-    border-radius: 8px !important;
+MACHINE_STYLE = {            # op_class -> (label, colour)
+    "mill":      ("Milling", BLUE),
+    "lathe":     ("Lathe", ORANGE),
+    "shared":    ("Lathe or mill", AQUA),
+    "universal": ("Any machine", NEUTRAL),
 }
-section[data-testid="stSidebar"] button:hover,
-section[data-testid="stSidebar"] .stButton button:hover {
-    background-color: #c62828 !important;
-    color: white !important;
-}
-/* Keep primary (Generate) button blue */
-section[data-testid="stSidebar"] button[kind="primary"] {
-    background-color: #0f3460 !important;
-}
-section[data-testid="stSidebar"] button[kind="primary"]:hover {
-    background-color: #1a5276 !important;
-}
+
+pio.templates["capp"] = go.layout.Template(layout=dict(
+    font=dict(family="Inter, -apple-system, 'Segoe UI', Roboto, sans-serif", size=12, color=INK),
+    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+    colorway=[BLUE, ORANGE, AQUA, "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
+    xaxis=dict(gridcolor=GRID, linecolor=LINE, zerolinecolor=LINE, ticks="",
+               tickfont=dict(color=INK_2), title=dict(font=dict(color=INK_2, size=12)),
+               automargin=True),
+    yaxis=dict(gridcolor=GRID, linecolor=LINE, zerolinecolor=LINE, ticks="",
+               tickfont=dict(color=INK_2), title=dict(font=dict(color=INK_2, size=12)),
+               automargin=True),
+    hoverlabel=dict(bgcolor="white", bordercolor=LINE, font=dict(color=INK, size=12)),
+    legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, font=dict(color=INK_2)),
+    title=dict(font=dict(size=13, color=INK), x=0, xanchor="left"),
+    margin=dict(l=8, r=8, t=36, b=8),
+))
+pio.templates.default = "plotly_white+capp"
+
+
+def show_chart(fig, key):
+    st.plotly_chart(fig, theme=None, width="stretch", key=key,
+                    config={"displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"]})
+
+
+# ── CSS ───────────────────────────────────────────────────────
+st.markdown(f"""<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+.block-container {{ padding-top: 2.2rem; padding-bottom: 3rem; max-width: 1320px; }}
+header[data-testid="stHeader"] {{ background: transparent; }}
+[data-testid="stMetricValue"] {{ font-variant-numeric: tabular-nums; font-size: 1.45rem; font-weight: 650; }}
+[data-testid="stMetricLabel"] p {{ color: {INK_2}; font-weight: 500; }}
+
+.app-header {{ display:flex; justify-content:space-between; align-items:flex-end; gap:24px;
+    border-bottom:1px solid {LINE}; padding-bottom:16px; margin-bottom:20px; }}
+.app-eyebrow {{ font-size:0.72rem; font-weight:600; letter-spacing:.09em; text-transform:uppercase;
+    color:#1f5fae; margin-bottom:4px; }}
+.app-title {{ font-size:1.65rem; font-weight:700; color:{INK}; letter-spacing:-0.015em; line-height:1.2; }}
+.app-sub {{ font-size:0.93rem; color:{INK_2}; margin-top:4px; }}
+.app-badges {{ display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }}
+.badge {{ border:1px solid {LINE}; background:#f7f9fb; color:{INK_2}; border-radius:999px;
+    padding:3px 10px; font-size:0.74rem; white-space:nowrap; }}
+.badge b {{ color:{INK}; font-weight:600; }}
+
+.kpi {{ border:1px solid {LINE}; border-radius:10px; padding:14px 16px; background:#fff; min-height:132px; }}
+.kpi-label {{ font-size:0.7rem; font-weight:600; letter-spacing:.07em; text-transform:uppercase; color:{INK_2}; }}
+.kpi-value {{ font-size:1.6rem; font-weight:700; color:{INK}; margin-top:6px; font-variant-numeric:tabular-nums; }}
+.kpi-note {{ font-size:0.78rem; color:{INK_2}; margin-top:2px; }}
+
+.section {{ font-size:0.74rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase;
+    color:{INK_2}; margin:22px 0 10px; }}
+.stage {{ border:1px solid {LINE}; border-radius:10px; padding:14px 16px; min-height:230px; background:#fff; }}
+.stage-n {{ font-size:0.72rem; font-weight:700; color:#1f5fae; letter-spacing:.06em; }}
+.stage-t {{ font-size:0.95rem; font-weight:650; color:{INK}; margin:4px 0 6px; }}
+.stage-d {{ font-size:0.82rem; color:{INK_2}; line-height:1.45; }}
+.context {{ color:{INK_2}; font-size:0.86rem; margin:-8px 0 16px; }}
+.context b {{ color:{INK}; font-weight:600; }}
+
+.route-flow {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:14px;
+    border:1px solid {LINE}; border-radius:10px; background:#fafbfc; }}
+.op {{ display:inline-flex; align-items:center; gap:8px; background:#fff; border:1px solid {LINE};
+    border-left:4px solid var(--c); border-radius:6px; padding:6px 10px; font-size:0.83rem; color:{INK}; }}
+.op .n {{ font-size:0.7rem; font-weight:700; color:{INK_2}; font-variant-numeric:tabular-nums; }}
+.op.changeover {{ border:1px dashed {NEUTRAL}; background:transparent; color:{INK_2}; font-style:italic; }}
+.sep {{ color:#aab3bf; font-size:0.9rem; }}
+.legend {{ display:flex; flex-wrap:wrap; gap:16px; font-size:0.78rem; color:{INK_2}; margin:8px 2px 0; }}
+.legend i {{ display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:-1px; }}
+.legend i.dash {{ border:1px dashed {NEUTRAL}; background:transparent; }}
+.meta {{ font-size:0.84rem; color:{INK_2}; margin:10px 2px 0; }}
+.meta b {{ color:{INK}; font-weight:600; }}
+
+.pill {{ display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:3px 11px;
+    font-size:0.78rem; font-weight:600; margin:10px 6px 0 0; border:1px solid; }}
+.pill.good {{ color:#006c10; background:#eef8f0; border-color:#bfe5c6; }}
+.pill.bad  {{ color:#a32a2b; background:#fdf0f0; border-color:#f2c4c4; }}
+
+.sb-brand {{ font-size:1.15rem; font-weight:700; color:{INK}; letter-spacing:-0.01em; }}
+.sb-sub {{ font-size:0.8rem; color:{INK_2}; margin-bottom:6px; }}
+.sb-section {{ font-size:0.7rem; font-weight:700; letter-spacing:.09em; text-transform:uppercase;
+    color:{INK_2}; margin:18px 0 6px; padding-top:14px; border-top:1px solid {LINE}; }}
+.sb-foot {{ font-size:0.74rem; color:{INK_2}; line-height:1.5; margin-top:18px;
+    padding-top:12px; border-top:1px solid {LINE}; }}
 </style>""", unsafe_allow_html=True)
 
 
-# ── Helpers ───────────────────────────────────────────────────
+# ── Domain helpers ────────────────────────────────────────────
 BASE_TIMES = {
     "Facing": 5, "Center Drilling": 3, "Drilling": 8, "Reaming": 4,
     "Inspection": 5, "Boring": 10, "Chamfering": 3, "External Threading": 7,
@@ -129,143 +188,263 @@ def op_class(op):
     if op in ("Facing", "Inspection"): return "universal"
     if op in LATHE_ONLY_OPS:           return "lathe"
     if op in MILLING_ONLY_OPS:         return "mill"
-    if op == "--- Machine Changeover ---": return "changeover"
+    if op == CHANGEOVER:               return "changeover"
     return "shared"
-
-
-def make_route_flow(steps):
-    html = ""
-    for i, s in enumerate(steps):
-        if i > 0:
-            html += '<span class="arrow">→</span>'
-        cls = op_class(s)
-        if cls == "changeover":
-            html += '<span class="changeover-chip">⚙ Machine Changeover</span>'
-        elif cls == "universal":
-            html += f'<span class="universal-op">{s}</span>'
-        elif cls == "lathe":
-            html += f'<span class="lathe-op">{s}</span>'
-        elif cls == "mill":
-            html += f'<span class="mill-op">{s}</span>'
-        else:
-            html += f'<span class="shared-op">{s}</span>'
-    return html
 
 
 def get_route_label(steps):
     has_lathe   = any(s in LATHE_ONLY_OPS  for s in steps)
     has_milling = any(s in MILLING_ONLY_OPS for s in steps)
-    if has_lathe and has_milling: return "Lathe + Milling (with changeover)"
-    if has_lathe:   return "Lathe Only"
-    if has_milling: return "Milling Only"
-    return "Shared Ops"
+    if has_lathe and has_milling: return "Lathe + Milling"
+    if has_lathe:   return "Lathe only"
+    if has_milling: return "Milling only"
+    return "Shared operations"
 
 
-def make_radar(t, c, e, eff):
-    cats = ['Time', 'Cost', 'Energy', 'Efficiency', 'Time']
-    vals = [max(0,100-t*1.2), max(0,100-c*0.005), max(0,100-e*15), eff,
-            max(0,100-t*1.2)]
-    fig = go.Figure(go.Scatterpolar(r=vals, theta=cats, fill='toself',
-        fillcolor='rgba(59,130,246,0.15)',
-        line=dict(color='#3b82f6', width=2),
-        marker=dict(size=7, color='#3b82f6')))
-    fig.update_layout(
-        polar=dict(radialaxis=dict(visible=True, range=[0,100], showticklabels=False),
-                   bgcolor='rgba(0,0,0,0)'),
-        showlegend=False, margin=dict(l=50,r=50,t=25,b=25),
-        height=280, paper_bgcolor='rgba(0,0,0,0)')
-    return fig
+def machine_name(feature_machine):
+    return {"Lathe": "Lathe", "Milling": "Milling", "Both": "Lathe or mill"}.get(feature_machine, feature_machine)
 
 
-def make_comparison_chart(agent_data):
-    if len(agent_data) < 2: return None
-    colors = ['#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6']
-    fig = go.Figure()
-    for i, row in enumerate(agent_data):
-        fig.add_trace(go.Bar(
-            name=row["Route"],
-            x=["Time (min)", "Cost (₹/100)", "Energy (kWh)"],
-            y=[row["Time (min)"], row["Cost (₹)"]/100, row["Energy (kWh)"]],
-            marker_color=colors[i % len(colors)]
-        ))
-    fig.update_layout(barmode='group',
-        margin=dict(l=30,r=20,t=25,b=35), height=260,
-        legend=dict(orientation="h", y=1.12),
-        paper_bgcolor='rgba(0,0,0,0)')
-    return fig
+def change_events(steps):
+    """Tool and position changes between consecutive operations (same rules as agents.time_breakdown)."""
+    lines, prev, tc_n, pc_n = [], None, 0, 0
+    for i, step in enumerate(steps):
+        if i == 0: prev = step; continue
+        if step in ("Inspection", CHANGEOVER): prev = step; continue
+        if prev == CHANGEOVER: prev = step; continue
+        same = any(prev in g and step in g for g in SAME_TOOL_GROUPS)
+        if not same:
+            tc_n += 1
+            lines.append({"#": len(lines) + 1, "Event": f"Tool change {tc_n}",
+                          "Between": f"{prev} → {step}", "Added time": f"+{TOOL_CHANGE_TIME_MIN} min"})
+        if prev not in ("Facing",):
+            pc_n += 1
+            lines.append({"#": len(lines) + 1, "Event": f"Position change {pc_n}",
+                          "Between": f"re-clamp after {prev}, before {step}",
+                          "Added time": f"+{POSITION_CHANGE_TIME_MIN} min"})
+        prev = step
+    return lines
 
 
+def op_detail_rows(steps, material_factor):
+    rows, prev = [], None
+    for step in steps:
+        if step == CHANGEOVER:
+            rows.append({"Operation": "Machine changeover", "Machine": "Setup",
+                         "Base time": "—", "With material factor": "—",
+                         "Tool change": "—", "Position change": "—",
+                         "Note": f"+{CHANGEOVER_TIME_MIN} min penalty"})
+            prev = step; continue
+        mtype = ("Lathe" if step in LATHE_ONLY_OPS
+                 else "Milling" if step in MILLING_ONLY_OPS
+                 else "Shared" if step not in ("Facing", "Inspection") else "Universal")
+        base = BASE_TIMES.get(step, 5)
+        tc_note = "—"
+        if prev and prev != CHANGEOVER and step != "Inspection" and prev != "Facing":
+            same = any(prev in g and step in g for g in SAME_TOOL_GROUPS)
+            tc_note = "0 (same tool group)" if same else f"+{TOOL_CHANGE_TIME_MIN} min"
+        pc_note = "—"
+        if prev and prev not in ("Facing", CHANGEOVER) and step != "Inspection":
+            pc_note = f"+{POSITION_CHANGE_TIME_MIN} min"
+        rows.append({"Operation": step, "Machine": mtype,
+                     "Base time": f"{base} min",
+                     "With material factor": f"{round(base * material_factor, 2)} min",
+                     "Tool change": tc_note, "Position change": pc_note, "Note": ""})
+        prev = step
+    return rows
+
+
+def cost_components(steps, material, batch_size, dims):
+    from agents import (_COST_PER_MIN, _MATERIAL_COST_FACTOR,
+                        _count_setup_events, _op_time,
+                        CHANGEOVER_COST_INR, TOOL_CHANGE_COST_INR,
+                        POSITION_CHANGE_COST_INR)
+    mat_factor = _MATERIAL_COST_FACTOR.get(material, 1.0)
+    machining = round(sum(_op_time(s, material, dims) * _COST_PER_MIN.get(s, 180)
+                          for s in steps if s != CHANGEOVER) * mat_factor, 0)
+    co_count = steps.count(CHANGEOVER)
+    tc_c, pc_c = _count_setup_events(steps)
+    tool = round(tc_c * TOOL_CHANGE_COST_INR, 0)
+    pos = round(pc_c * POSITION_CHANGE_COST_INR, 0)
+    co = round(co_count * CHANGEOVER_COST_INR, 0)
+    disc_pct = 15 if batch_size > 500 else 8 if batch_size > 100 else 0
+    disc = round((machining + tool + pos + co) * disc_pct / 100, 0)
+    return {"mat_factor": mat_factor, "machining": machining, "tool": tool, "pos": pos,
+            "co": co, "co_count": co_count, "co_rate": CHANGEOVER_COST_INR,
+            "disc_pct": disc_pct, "disc": disc}
+
+
+def agent_scores(t, c, e, eff):
+    """Normalised 0-100 scores (higher is better) for the four agents."""
+    return {"Time": max(0, 100 - t * 1.2), "Cost": max(0, 100 - c * 0.005),
+            "Energy": max(0, 100 - e * 15), "Efficiency": eff}
+
+
+def load_benchmarks():
+    out = {}
+    try:
+        with open(os.path.join(DATA_DIR, "final_results.json"), encoding="utf-8") as fh:
+            s = json.load(fh)["summary"]
+        out["parts"], out["success_pct"] = s["total"], s["success_rate_pct"]
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(DATA_DIR, "vlm_eval_results.json"), encoding="utf-8") as fh:
+            s = json.load(fh)["summary"]
+        best_mode = max(("geometry", "annotation", "union"), key=lambda m: s.get(m, {}).get("f1", 0))
+        out["vlm_f1"], out["vlm_drawings"] = s[best_mode]["f1"] * 100, s[best_mode]["drawings"]
+    except Exception:
+        pass
+    return out
+
+
+# ── HTML fragments ────────────────────────────────────────────
+def esc(x):
+    return html.escape(str(x))
+
+
+def kpi_tile(label, value, note=""):
+    return (f'<div class="kpi"><div class="kpi-label">{esc(label)}</div>'
+            f'<div class="kpi-value">{esc(value)}</div>'
+            + (f'<div class="kpi-note">{esc(note)}</div>' if note else "") + "</div>")
+
+
+def render_header():
+    badges = []
+    if LLM_MODEL:
+        badges.append(f'<span class="badge">LLM · <b>{esc(LLM_MODEL.split("/")[-1])}</b></span>')
+    badges.append('<span class="badge">Optimizer · <b>NSGA-II</b></span>')
+    badges.append(f'<span class="badge">v{APP_VERSION}</span>')
+    st.markdown(
+        '<div class="app-header"><div>'
+        '<div class="app-eyebrow">Computer-aided process planning</div>'
+        '<div class="app-title">LLM-CAPP — Agentic Process Planning</div>'
+        '<div class="app-sub">From a 2D engineering drawing to a validated, Pareto-optimal machining route.</div>'
+        f'</div><div class="app-badges">{"".join(badges)}</div></div>',
+        unsafe_allow_html=True)
+
+
+def make_route_flow(steps):
+    parts, n = [], 0
+    for s in steps:
+        cls = op_class(s)
+        if cls == "changeover":
+            parts.append('<span class="op changeover">Machine changeover</span>')
+            continue
+        n += 1
+        colour = MACHINE_STYLE[cls][1]
+        parts.append(f'<span class="op" style="--c:{colour}"><span class="n">{n:02d}</span>{esc(s)}</span>')
+    legend = "".join(f'<span><i style="background:{c}"></i>{lbl}</span>'
+                     for lbl, c in (MACHINE_STYLE[k] for k in ("lathe", "mill", "shared", "universal")))
+    legend += '<span><i class="dash"></i>Machine changeover</span>'
+    return ('<div class="route-flow">' + '<span class="sep">›</span>'.join(parts) + "</div>"
+            f'<div class="legend">{legend}</div>')
+
+
+def pill(ok, text):
+    return f'<span class="pill {"good" if ok else "bad"}">{"✓" if ok else "✕"} {esc(text)}</span>'
+
+
+# ── Charts ────────────────────────────────────────────────────
 def make_time_bar(bd):
+    labels = ["Machining", "Tool changes", "Position changes", "Changeover"]
+    vals = [bd["machining_time"], bd["tool_change_time"],
+            bd["position_change_time"], bd["changeover_time"]]
     fig = go.Figure(go.Bar(
-        x=["Machining", "Tool Changes", "Position Changes", "Changeover"],
-        y=[bd['machining_time'], bd['tool_change_time'],
-           bd['position_change_time'], bd['changeover_time']],
-        marker_color=["#3b82f6", "#f59e0b", "#8b5cf6", "#ef4444"],
-        text=[f"{v} min" for v in [bd['machining_time'], bd['tool_change_time'],
-              bd['position_change_time'], bd['changeover_time']]],
-        textposition="outside"
-    ))
-    fig.update_layout(
-        yaxis_title="Time (minutes)",
-        margin=dict(l=40,r=20,t=30,b=30), height=300,
-        paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
-        showlegend=False
-    )
+        y=labels, x=vals, orientation="h", marker=dict(color=BLUE, cornerradius=4),
+        text=[f"{v:g} min" for v in vals], textposition="outside", cliponaxis=False,
+        textfont=dict(color=INK), hovertemplate="%{y}: %{x} min<extra></extra>"))
+    fig.update_layout(height=230, bargap=0.45, showlegend=False,
+                      title="Cycle time by component (min)",
+                      xaxis=dict(range=[0, max(vals + [1]) * 1.18], showgrid=True),
+                      yaxis=dict(autorange="reversed", showgrid=False))
     return fig
 
 
-def make_convergence_chart(history):
-    """NSGA-II convergence: normalized hypervolume (left axis) aur best
-    Time (right axis) har generation pe."""
+def make_cost_waterfall(cc):
+    labels = ["Machining", "Tool & position setup", "Changeover", "Batch discount", "Unit cost"]
+    vals = [cc["machining"], cc["tool"] + cc["pos"], cc["co"], -cc["disc"], 0]
+    texts = [f"₹{cc['machining']:,.0f}", f"₹{cc['tool'] + cc['pos']:,.0f}", f"₹{cc['co']:,.0f}",
+             f"−₹{cc['disc']:,.0f}", ""]
+    fig = go.Figure(go.Waterfall(
+        x=labels, y=vals, measure=["relative"] * 4 + ["total"],
+        text=texts, textposition="outside", textfont=dict(color=INK), cliponaxis=False,
+        increasing=dict(marker=dict(color=BLUE)), decreasing=dict(marker=dict(color=ORANGE)),
+        totals=dict(marker=dict(color=TOTAL_INK)),
+        connector=dict(line=dict(color=LINE, width=1)),
+        hovertemplate="%{x}: ₹%{y:,.0f}<extra></extra>"))
+    total = cc["machining"] + cc["tool"] + cc["pos"] + cc["co"] - cc["disc"]
+    fig.add_annotation(x="Unit cost", y=total, text=f"<b>₹{total:,.0f}</b>", showarrow=False,
+                       yshift=12, font=dict(color=INK))
+    fig.update_layout(height=320, showlegend=False, title="Unit cost build-up (₹)",
+                      yaxis=dict(tickprefix="₹", separatethousands=True, rangemode="tozero"),
+                      xaxis=dict(showgrid=False))
+    return fig
+
+
+def make_score_bar(scores):
+    names = list(scores)
+    vals = [round(v, 1) for v in scores.values()]
+    fig = go.Figure(go.Bar(
+        y=names, x=vals, orientation="h", marker=dict(color=BLUE, cornerradius=4),
+        text=[f"{v:g}" for v in vals], textposition="outside", cliponaxis=False,
+        textfont=dict(color=INK), hovertemplate="%{y}: %{x}/100<extra></extra>"))
+    fig.update_layout(height=220, bargap=0.45, showlegend=False,
+                      title="Agent scores (0–100, higher is better)",
+                      xaxis=dict(range=[0, 112], tickvals=[0, 25, 50, 75, 100]),
+                      yaxis=dict(autorange="reversed", showgrid=False))
+    return fig
+
+
+def make_convergence_charts(history):
+    """NSGA-II convergence as two single-axis charts: hypervolume and best time per generation."""
     gens = [h["generation"] for h in history]
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=gens, y=[h["hypervolume"] for h in history],
-                             name="Hypervolume (normalized)", mode="lines+markers",
-                             line=dict(color="#0f3460", width=2), marker=dict(size=4)))
-    fig.add_trace(go.Scatter(x=gens, y=[h["best_time"] for h in history],
-                             name="Best time (min)", mode="lines", yaxis="y2",
-                             line=dict(color="#f59e0b", width=2, dash="dot")))
-    fig.update_layout(
-        xaxis_title="Generation",
-        yaxis=dict(title="Hypervolume"),
-        yaxis2=dict(title="Best time (min)", overlaying="y", side="right", showgrid=False),
-        margin=dict(l=40, r=40, t=30, b=30), height=300,
-        paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
-        legend=dict(orientation="h", y=1.15, x=0)
-    )
+    figs = []
+    for key, title, unit in (("hypervolume", "Hypervolume of the front (normalised)", ""),
+                             ("best_time", "Best cycle time in population (min, reference dimensions)", " min")):
+        fig = go.Figure(go.Scatter(
+            x=gens, y=[h[key] for h in history], mode="lines",
+            line=dict(color=BLUE, width=2, shape="hv"),
+            hovertemplate=f"Generation %{{x}}: %{{y:.3f}}{unit}<extra></extra>"))
+        fig.update_layout(height=260, showlegend=False, title=title,
+                          xaxis=dict(title="Generation", showgrid=False),
+                          yaxis=dict(rangemode="tozero"),
+                          hovermode="x")
+        figs.append(fig)
+    return figs
+
+
+def make_comparison_chart(rows, selected):
+    """Small multiples: one horizontal bar chart per objective, shared route axis."""
+    rows = rows[:12]
+    names = [r["Route"] + ("  (selected)" if r["Route"] == selected else "") for r in rows]
+    colours = [ORANGE if r["Route"] == selected else BLUE for r in rows]
+    metrics = (("Time (min)", "Time (min)", "{:.1f}"), ("Cost (₹)", "Cost (₹)", "₹{:,.0f}"),
+               ("Energy (kWh)", "Energy (kWh)", "{:.2f}"))
+    fig = make_subplots(rows=1, cols=3, shared_yaxes=True, horizontal_spacing=0.05,
+                        subplot_titles=[m[1] for m in metrics])
+    for i, (col, _, fmt) in enumerate(metrics, start=1):
+        vals = [r[col] for r in rows]
+        fig.add_trace(go.Bar(y=names, x=vals, orientation="h",
+                             marker=dict(color=colours, cornerradius=3),
+                             text=[fmt.format(v) for v in vals], textposition="outside",
+                             cliponaxis=False, textfont=dict(color=INK, size=11),
+                             hovertemplate="%{y}: %{x}<extra></extra>"), row=1, col=i)
+        fig.update_xaxes(range=[0, max(vals + [1]) * 1.3], showticklabels=False, row=1, col=i)
+    fig.update_yaxes(autorange="reversed", showgrid=False)
+    fig.update_annotations(font=dict(size=12, color=INK_2))
+    fig.update_layout(height=70 + 34 * len(rows), showlegend=False, bargap=0.35,
+                      margin=dict(l=8, r=8, t=40, b=8))
     return fig
-
-
-def show_fsm_trace(steps, key):
-    """Selected route ka FSM state-by-state trace dikhao."""
-    res = validate_sequence(steps)
-    icon = "✅" if res["valid"] else "❌"
-    with st.expander(f"{icon} FSM trace — final state: {res['final_state']} ({len(res['fsm_trace'])} transitions)"):
-        st.caption("States: START → SETUP → MACHINING ⇄ CHANGEOVER → INSPECTED. "
-                   "Each machining transition is guarded by the shared precedence rules.")
-        rows = [{"#": t["step"] + 1, "From": t["from"], "Event": t["event"],
-                 "To": t["to"], "Machine": t["machine"] or "—"} for t in res["fsm_trace"]]
-        st.dataframe(rows, use_container_width=True, hide_index=True)
-        for w in res["warnings"]:
-            st.warning(w)
-        for e in res["errors"]:
-            st.error(e)
 
 
 def make_pareto_charts(data_list, best_route_name, key_prefix):
-    """Draw 3D + 2D Pareto front charts. Returns True if a chart was drawn,
-    False if there weren't enough genuinely distinct points to plot --
-    caller should show its own message in that case rather than leaving
-    silent empty space."""
-    # Route Builder kabhi kabhi same operation-set ke multiple step-order
-    # variants deta hai -- unka Time/Cost/Energy bilkul identical hota hai
-    # (order se in metrics pe farak nahi padta), isliye wo chart mein
-    # bilkul ek hi (x,y,z) point pe overlap ho jaate the aur unke text
-    # labels ek dusre ke upar garbled ho jaate the. Ab metrics ke hisaab se
-    # dedupe karte hain -- ek hi jagah ka sirf ek representative point
-    # dikhega, hover mein baaki equivalent routes ka count mil jaayega.
-    seen = {}
-    deduped = []
+    """Draw the Pareto front as a 2D (time vs cost, size = energy) and a 3D view.
+    Returns False when there are fewer than two genuinely distinct points."""
+    # The route builder can return several step-order variants of the same
+    # operation set; their objectives are identical and would overlap on one
+    # point, so keep one representative per (time, cost, energy).
+    seen, deduped = {}, []
     for r in data_list:
         key = (r["t"], r["c"], r["e"])
         if key not in seen:
@@ -274,129 +453,123 @@ def make_pareto_charts(data_list, best_route_name, key_prefix):
         else:
             seen[key].setdefault("_equivalent_count", 1)
             seen[key]["_equivalent_count"] += 1
-            # Agar best route in duplicates mein hai, to representative
-            # point ka naam bhi best route ka rakho taaki highlight sahi jagah lage
-            if r["route"] == best_route_name:
+            if r["route"] == best_route_name:   # keep the highlight on the selected route
                 seen[key]["route"] = best_route_name
     data_list = deduped
-
     if len(data_list) < 2:
         return False
 
-    times    = [r["t"] for r in data_list]
-    costs    = [r["c"] for r in data_list]
-    energies = [r["e"] for r in data_list]
-    effs     = [r["eff"] for r in data_list]
-    hover    = [
-        f"<b>{r['route']}</b>" +
-        (f" (+{r['_equivalent_count']-1} equivalent route(s))" if r.get("_equivalent_count", 1) > 1 else "") +
-        f"<br>Machine: {r['label']}<br>"
-        f"Time: {r['t']} min<br>Cost: ₹{r['c']:,.0f}<br>"
-        f"Energy: {r['e']} kWh<br>Efficiency: {r['eff']}/100"
-        for r in data_list
-    ]
+    def hover(r):
+        extra = r.get("_equivalent_count", 1) - 1
+        return (f"<b>{esc(r['route'])}</b>" + (f" (+{extra} equivalent)" if extra else "") +
+                f"<br>Machines: {esc(r['label'])}<br>Time: {r['t']} min<br>"
+                f"Cost: ₹{r['c']:,.0f}<br>Energy: {r['e']} kWh<br>Efficiency: {r['eff']}/100")
 
-    # 3D — chhote, clean dots; koi per-point text label chart pe nahi
-    # (sirf hover pe) taaki bahut saare points hone par bhi clutter na ho
-    fig3d = go.Figure()
-    fig3d.add_trace(go.Scatter3d(
-        x=times, y=costs, z=energies,
-        mode='markers',
-        hovertext=hover, hoverinfo='text',
-        marker=dict(size=6, color=effs, colorscale='RdYlGn',
-                    colorbar=dict(title="Efficiency"),
-                    showscale=True, opacity=0.85,
-                    line=dict(color='white', width=0.5)),
-        name="Routes"
-    ))
+    others = [r for r in data_list if r["route"] != best_route_name]
     best = next((r for r in data_list if r["route"] == best_route_name), None)
-    if best:
-        fig3d.add_trace(go.Scatter3d(
-            x=[best["t"]], y=[best["c"]], z=[best["e"]],
-            mode='markers', hovertext=[f"<b>⭐ OPTIMAL — {best['route']}</b><br>Time:{best['t']}min Cost:₹{best['c']:,.0f}"],
-            hoverinfo='text',
-            marker=dict(size=12, color='gold', symbol='diamond',
-                        line=dict(color='orange', width=2)),
-            name="Optimal"
-        ))
-    fig3d.update_layout(
-        scene=dict(xaxis_title="Time (min)", yaxis_title="Cost (₹)",
-                   zaxis_title="Energy (kWh)", bgcolor='rgba(0,0,0,0)'),
-        margin=dict(l=0,r=0,t=20,b=0), height=420,
-        paper_bgcolor='rgba(0,0,0,0)', showlegend=True
-    )
-    st.plotly_chart(fig3d, use_container_width=True, key=f"{key_prefix}_3d")
+    e_min, e_max = min(r["e"] for r in data_list), max(r["e"] for r in data_list)
 
-    # 2D — same clean-dot style
-    st.markdown("##### 2D View: Time vs Cost  *(bubble size = Energy)*")
-    fig2d = go.Figure()
-    for i, r in enumerate(data_list):
-        is_best = r["route"] == best_route_name
+    def size(e):
+        return 12 if e_max == e_min else 9 + 15 * (e - e_min) / (e_max - e_min)
+
+    left, right = st.columns(2, gap="medium")
+    with left:
+        fig2d = go.Figure()
         fig2d.add_trace(go.Scatter(
-            x=[r["t"]], y=[r["c"]],
-            mode='markers',
-            hovertext=[hover[i]], hoverinfo='text',
-            marker=dict(size=max(10, r["e"]*10) if is_best else max(8, r["e"]*8),
-                        color='gold' if is_best else '#3b82f6',
-                        symbol='diamond' if is_best else 'circle',
-                        line=dict(color='orange' if is_best else 'white', width=1.5),
-                        opacity=0.85),
-            showlegend=False
-        ))
-    fig2d.update_layout(
-        xaxis_title="Time (min)  →  Lower is Better",
-        yaxis_title="Cost (₹)  →  Lower is Better",
-        margin=dict(l=40,r=20,t=10,b=40), height=300,
-        paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(248,250,252,1)'
-    )
-    st.plotly_chart(fig2d, use_container_width=True, key=f"{key_prefix}_2d")
+            x=[r["t"] for r in others], y=[r["c"] for r in others], mode="markers",
+            name="Candidate route", hovertext=[hover(r) for r in others], hoverinfo="text",
+            marker=dict(size=[size(r["e"]) for r in others], color=BLUE, opacity=0.85,
+                        line=dict(color="white", width=2))))
+        if best:
+            fig2d.add_trace(go.Scatter(
+                x=[best["t"]], y=[best["c"]], mode="markers+text", name="Selected route",
+                text=["Selected"], textposition="top center", textfont=dict(color=INK),
+                hovertext=[hover(best)], hoverinfo="text",
+                marker=dict(size=size(best["e"]) + 4, color=ORANGE, symbol="diamond",
+                            line=dict(color="white", width=2))))
+        fig2d.update_layout(height=380, title="Time vs cost (marker size = energy)",
+                            xaxis_title="Cycle time (min) — lower is better",
+                            yaxis=dict(title="Unit cost (₹) — lower is better", tickprefix="₹",
+                                       separatethousands=True),
+                            legend=dict(y=-0.28, yanchor="top"))
+        show_chart(fig2d, f"{key_prefix}_2d")
+    with right:
+        fig3d = go.Figure()
+        fig3d.add_trace(go.Scatter3d(
+            x=[r["t"] for r in others], y=[r["c"] for r in others], z=[r["e"] for r in others],
+            mode="markers", name="Candidate route (shade = efficiency)",
+            hovertext=[hover(r) for r in others], hoverinfo="text",
+            marker=dict(size=6, color=[r["eff"] for r in others], colorscale=SEQ_BLUE,
+                        cmin=min(r["eff"] for r in data_list), cmax=max(r["eff"] for r in data_list),
+                        colorbar=dict(title=dict(text="Efficiency", font=dict(color=INK_2)),
+                                      thickness=10, len=0.6, tickfont=dict(color=INK_2)),
+                        line=dict(color="white", width=1))))
+        if best:
+            fig3d.add_trace(go.Scatter3d(
+                x=[best["t"]], y=[best["c"]], z=[best["e"]], mode="markers", name="Selected route",
+                hovertext=[hover(best)], hoverinfo="text",
+                marker=dict(size=9, color=ORANGE, symbol="diamond", line=dict(color="white", width=1))))
+        axis = dict(backgroundcolor="rgba(0,0,0,0)", gridcolor=GRID, zerolinecolor=LINE,
+                    title_font=dict(color=INK_2, size=11), tickfont=dict(color=INK_2, size=10))
+        fig3d.update_layout(
+            height=380, title="Time · cost · energy",
+            scene=dict(xaxis=dict(title="Time (min)", **axis), yaxis=dict(title="Cost (₹)", **axis),
+                       zaxis=dict(title="Energy (kWh)", **axis),
+                       camera=dict(eye=dict(x=1.45, y=1.45, z=0.85)), aspectmode="cube"),
+            legend=dict(y=-0.05, yanchor="top"), margin=dict(l=0, r=0, t=36, b=0))
+        show_chart(fig3d, f"{key_prefix}_3d")
     return True
+
+
+def render_fsm_trace(steps):
+    res = validate_sequence(steps)
+    st.markdown(pill(res["valid"], f"Final state {res['final_state']} · "
+                                   f"{len(res['fsm_trace'])} transitions"), unsafe_allow_html=True)
+    st.caption("States: START → SETUP → MACHINING ⇄ CHANGEOVER → INSPECTED. "
+               "Every machining transition is guarded by the shared precedence rules.")
+    rows = [{"#": t["step"] + 1, "From": t["from"], "Event": t["event"],
+             "To": t["to"], "Machine": t["machine"] or "—"} for t in res["fsm_trace"]]
+    st.dataframe(rows, width="stretch", hide_index=True)
+    for w in res["warnings"]:
+        st.warning(w, icon=":material/warning:")
+    for e in res["errors"]:
+        st.error(e, icon=":material/error:")
 
 
 # ── Sidebar ───────────────────────────────────────────────────
 with st.sidebar:
-    st.markdown("### ⚙️ Part Configuration")
-    st.markdown("---")
+    st.markdown('<div class="sb-brand">LLM-CAPP</div>'
+                '<div class="sb-sub">Process planning workbench</div>', unsafe_allow_html=True)
 
-    # Drawing se padhe gaye values (title block / dimensions) widgets banne se
-    # PEHLE session_state me daalne padte hain -- isliye extraction ke baad
-    # "pending_prefill" set karke rerun karte hain, aur yahan apply karte hain.
+    # Values read from the drawing (title block / dimensions) must be in
+    # session_state BEFORE their widgets are created, so extraction stores
+    # them in "pending_prefill" and reruns; they are applied here.
     _prefill = st.session_state.pop("pending_prefill", None)
     if _prefill:
         for _k, _v in _prefill.items():
             st.session_state[_k] = _v
     for _k, _v in {"material_select": "Aluminum", "tolerance_select": "0.02mm",
                    "dim_diameter": 25.0, "dim_length": 50.0,
-                   "dim_depth": 20.0, "dim_width": 20.0}.items():
+                   "dim_depth": 20.0, "dim_width": 20.0,
+                   "analysis_mode": "Full analysis", "input_method": "Upload drawing"}.items():
         st.session_state.setdefault(_k, _v)
 
-    material = st.selectbox("🧱 Material",
-        ["Aluminum","Steel","Brass","Copper","Titanium","Plastic","Cast Iron"], key="material_select")
-
-    st.markdown("---")
-
-    st.markdown("**🎯 Analysis Mode**")
-    analysis_mode = st.radio(
-        "What do you want?",
-        ["🗺️ Route Only", "📊 Route + Full Analysis"],
-        index=1
-    )
-    route_only = analysis_mode == "🗺️ Route Only"
-
-    st.markdown("---")
-    st.markdown("**🔩 Feature Input Method**")
-
+    # 1 ── Drawing & features ─────────────────────────────────
+    st.markdown('<div class="sb-section">1 · Drawing & features</div>', unsafe_allow_html=True)
+    input_method = st.radio("Feature source", ["Upload drawing", "Select manually"],
+                            horizontal=True, key="input_method", label_visibility="collapsed")
     features = []
     extraction_info = None
 
-    if True:
-        uploaded_image = st.file_uploader("Upload a 2D engineering drawing / sketch (PNG, JPG or PDF)",
-            type=["png", "jpg", "jpeg", "pdf"])
-
+    if input_method == "Select manually":
+        features = st.multiselect("Geometry features", GEOMETRY_FEATURES, key="manual_features",
+                                  placeholder="Choose the part's features")
+    else:
+        uploaded_image = st.file_uploader("Engineering drawing (PNG, JPG or PDF)",
+                                          type=["png", "jpg", "jpeg", "pdf"])
         if uploaded_image is not None:
-            if st.button("🔍 Extract Features from Image", use_container_width=True):
-                with st.spinner("Analyzing image with AI vision model..."):
-                    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../week1")))
+            if st.button("Extract features", icon=":material/document_scanner:", width="stretch"):
+                with st.spinner("Reading the drawing with the vision model…"):
                     from image_feature_extractor import extract_features_from_image
                     img_bytes = uploaded_image.getvalue()
                     img_format = uploaded_image.type.split("/")[-1]
@@ -404,7 +577,7 @@ with st.sidebar:
                 st.session_state["extraction_result"] = extraction_info
                 st.session_state["uploaded_image_bytes"] = img_bytes
                 st.session_state["confirmed_features"] = extraction_info["features"]
-                # Title block / dimensions -> sidebar inputs (next run applies them)
+                # Title block / dimensions -> sidebar inputs (applied on the next run)
                 prefill, filled = {}, []
                 if extraction_info.get("success"):
                     tb = extraction_info.get("title_block") or {}
@@ -426,80 +599,99 @@ with st.sidebar:
                     st.session_state["pending_prefill"] = prefill
                     st.rerun()
 
-        # Show extraction result (persisted in session_state across reruns)
+        # Extraction result (persisted in session_state across reruns)
         if "extraction_result" in st.session_state:
             extraction_info = st.session_state["extraction_result"]
             if extraction_info["success"]:
                 conf = extraction_info["confidence"]
-                conf_icon = "🟢" if conf == "high" else "🟡" if conf == "medium" else "🔴"
-                st.success(f"{conf_icon} Detected (confidence: {conf}): {', '.join(extraction_info['features']) or 'none'}")
-                st.caption("Confidence = how well the two reading passes agree"
-                           + (f" (the model itself said '{extraction_info['model_confidence']}')"
-                              if extraction_info.get("model_confidence") else "") + ".")
-                if extraction_info["notes"]:
-                    st.caption(f"AI notes: {extraction_info['notes']}")
-                info_bits = []
-                if extraction_info.get("part_type"):
-                    info_bits.append(f"part type: **{extraction_info['part_type']}**")
-                img_info = extraction_info.get("image_info") or {}
-                if img_info:
-                    src = "PDF page 1" if img_info.get("from_pdf") else "image"
-                    info_bits.append(f"{src} sent at {img_info['width']}×{img_info['height']} px "
-                                     f"({img_info['size_kb']} KB)")
-                if extraction_info.get("cached"):
-                    info_bits.append("cached result (no API call)")
-                if info_bits:
-                    st.caption(" · ".join(info_bits))
+                n_feat = len(extraction_info["features"])
+                st.success(f"{n_feat} feature{'s' if n_feat != 1 else ''} detected · confidence {conf}",
+                           icon=":material/check_circle:")
                 if st.session_state.get("prefilled_fields"):
-                    st.info("📝 Filled in from the drawing: " + ", ".join(st.session_state["prefilled_fields"])
-                            + ". Check them below.")
+                    st.info("Filled in from the drawing: " + ", ".join(st.session_state["prefilled_fields"])
+                            + ". Please check them below.", icon=":material/edit_note:")
                 for w in extraction_info.get("warnings", []):
-                    st.warning(f"⚠️ {w}")
-                agreement = extraction_info.get("sample_agreement") or {}
-                n_pass = extraction_info.get("passes_succeeded", 0)
-                evidence = extraction_info.get("evidence") or {}
-                if agreement and n_pass:
-                    with st.expander(f"🔁 Multi-pass consensus ({n_pass} pass(es): geometry + annotation, union)"):
-                        for f in extraction_info["features"]:
-                            seen = agreement.get(f, 0)
-                            tag = "✅ all passes" if seen == n_pass else "⚠️ one pass only — please verify"
-                            st.markdown(f"- **{f}** — seen in {seen}/{n_pass} &nbsp; {tag}")
-                            for ev_line in evidence.get(f, []):
-                                st.caption(f"    ↳ {ev_line}")
+                    st.warning(w, icon=":material/warning:")
                 if extraction_info["rejected_features"]:
-                    st.warning(f"⚠️ Ignored unrecognized terms: {', '.join(extraction_info['rejected_features'])}")
-                if not extraction_info["features"]:
-                    with st.expander("🔍 Debug: What did the AI actually say? (nothing was detected)"):
+                    st.warning("Ignored unrecognised terms: " + ", ".join(extraction_info["rejected_features"]),
+                               icon=":material/warning:")
+
+                with st.expander("Extraction details", icon=":material/info:"):
+                    st.caption("Confidence reflects how well the two reading passes agree"
+                               + (f"; the model itself reported '{extraction_info['model_confidence']}'"
+                                  if extraction_info.get("model_confidence") else "") + ".")
+                    info_bits = []
+                    if extraction_info.get("part_type"):
+                        info_bits.append(f"Part type: **{extraction_info['part_type']}**")
+                    img_info = extraction_info.get("image_info") or {}
+                    if img_info:
+                        src = "PDF page 1" if img_info.get("from_pdf") else "Image"
+                        info_bits.append(f"{src} sent at {img_info['width']}×{img_info['height']} px "
+                                         f"({img_info['size_kb']} KB)")
+                    if extraction_info.get("cached"):
+                        info_bits.append("Cached result (no API call)")
+                    if extraction_info.get("notes"):
+                        info_bits.append(f"Model notes: {extraction_info['notes']}")
+                    for bit in info_bits:
+                        st.markdown(f"- {bit}")
+                    agreement = extraction_info.get("sample_agreement") or {}
+                    n_pass = extraction_info.get("passes_succeeded", 0)
+                    evidence = extraction_info.get("evidence") or {}
+                    if agreement and n_pass:
+                        st.markdown(f"**Pass agreement** ({n_pass} passes: geometry + annotation, union)")
+                        st.dataframe([{"Feature": f,
+                                       "Passes": f"{agreement.get(f, 0)}/{n_pass}",
+                                       "Status": "Agreed" if agreement.get(f, 0) == n_pass else "Verify",
+                                       "Evidence": " | ".join(evidence.get(f, []))}
+                                      for f in extraction_info["features"]],
+                                     width="stretch", hide_index=True)
+                    if not extraction_info["features"]:
+                        st.markdown("**Raw model response** (nothing was detected)")
                         st.code(extraction_info.get("raw_response", "(empty)"), language="text")
 
-                st.markdown("**✏️ Confirm or edit detected features:**")
-                features = st.multiselect("Features (edit if AI missed/misread something)",
+                features = st.multiselect("Confirm or edit features",
                     GEOMETRY_FEATURES, default=extraction_info["features"], key="confirmed_features")
-                # session_state se sync karo — rerun pe multiselect reset ho jaata hai
+                # keep in sync with session_state — the multiselect can reset on rerun
                 if not features and "confirmed_features" in st.session_state:
                     features = st.session_state["confirmed_features"]
             else:
-                st.error(f"❌ Extraction failed: {extraction_info.get('error', 'unknown error')}")
-                st.info("Try uploading a clearer image.")
+                st.error(f"Extraction failed: {extraction_info.get('error', 'unknown error')}",
+                         icon=":material/error:")
+                st.caption("Try a clearer scan, or switch to “Select manually”.")
 
     if features:
-        l = [f for f in features if get_machine_type(f)=="Lathe"]
-        m = [f for f in features if get_machine_type(f)=="Milling"]
-        b = [f for f in features if get_machine_type(f)=="Both"]
-        parts = []
-        if l: parts.append(f"🟡 Lathe: {', '.join(l)}")
-        if m: parts.append(f"🔵 Mill: {', '.join(m)}")
-        if b: parts.append(f"🟣 Both: {', '.join(b)}")
-        st.caption(" | ".join(parts))
+        groups = {}
+        for f in features:
+            groups.setdefault(machine_name(get_machine_type(f)), []).append(f)
+        st.caption(" · ".join(f"**{m}:** {', '.join(fs)}" for m, fs in groups.items()))
 
-    tolerance = st.selectbox("📏 Tolerance",
-        ["0.005mm","0.01mm","0.02mm","0.05mm","0.1mm","0.5mm"], key="tolerance_select")
+    # 2 ── Planning ───────────────────────────────────────────
+    st.markdown('<div class="sb-section">2 · Planning</div>', unsafe_allow_html=True)
+    analysis_mode = st.radio("Analysis mode", ["Route only", "Full analysis"], horizontal=True,
+                             key="analysis_mode",
+                             help="Route only uses reference dimensions (Ø25 × 50 mm). "
+                                  "Full analysis uses the part dimensions you enter below.")
+    route_only = analysis_mode == "Route only"
+    pref_opts = {
+        "Auto — minimise changeovers": "auto",
+        "Prefer lathe":                "prefer_lathe",
+        "Prefer milling":              "prefer_milling",
+    }
+    pref_label = st.selectbox("Machine strategy", list(pref_opts.keys()))
+    pref_value = pref_opts[pref_label]
 
-    batch_size = st.slider("📦 Batch Size", 1, 10000, 500, step=10)
+    # 3 ── Part ───────────────────────────────────────────────
+    st.markdown('<div class="sb-section">3 · Part</div>', unsafe_allow_html=True)
+    material = st.selectbox("Material",
+        ["Aluminum", "Steel", "Brass", "Copper", "Titanium", "Plastic", "Cast Iron"], key="material_select")
+    c_tol, c_batch = st.columns(2)
+    with c_tol:
+        tolerance = st.selectbox("Tolerance",
+            ["0.005mm", "0.01mm", "0.02mm", "0.05mm", "0.1mm", "0.5mm"], key="tolerance_select")
+    with c_batch:
+        batch_size = st.number_input("Batch size", min_value=1, max_value=10000, value=500, step=10)
 
-    st.markdown("---")
     if not route_only:
-        st.markdown("**📐 Part Dimensions**")
         col_d1, col_d2 = st.columns(2)
         with col_d1:
             part_diameter = st.number_input("Diameter (mm)", min_value=1.0,
@@ -513,502 +705,345 @@ with st.sidebar:
                 max_value=500.0, step=1.0, key="dim_width")
         dims = {"diameter": part_diameter, "length": part_length,
                 "depth": part_depth, "width": part_width}
-        st.markdown("---")
     else:
-        dims = {"diameter": 25.0, "length": 50.0, "depth": 20.0, "width": 20.0}
+        dims = dict(REFERENCE_DIMS)
 
-    st.markdown("**🏭 Machine Preference**")
-    pref_opts = {
-        "🤖 Auto (Minimize Changeovers)": "auto",
-        "🟡 Prefer Lathe":               "prefer_lathe",
-        "🔵 Prefer Milling":             "prefer_milling",
-    }
-    pref_label = st.selectbox("Choose machine strategy", list(pref_opts.keys()))
-    pref_value = pref_opts[pref_label]
-    st.caption("Auto = system minimizes changeovers")
-
-    st.markdown("---")
-    run_btn = st.button("🚀 Generate Process Plan", type="primary", use_container_width=True)
-    st.markdown("---")
-    st.caption("LLM-CAPP v2.0 | IIT Kharagpur SRIC")
-    st.caption("Prof. Sankha Deb | Summer 2026")
+    st.write("")
+    run_btn = st.button("Generate process plan", type="primary", icon=":material/play_arrow:",
+                        width="stretch")
+    st.markdown('<div class="sb-foot">LLM-CAPP · IIT Kharagpur SRIC<br>'
+                'Prof. Sankha Deb · Summer 2026</div>', unsafe_allow_html=True)
 
 
-# ── Main Page ─────────────────────────────────────────────────
-st.markdown('<p class="hero-title">⚙️ LLM-Based Intelligent Process Planning</p>', unsafe_allow_html=True)
-st.markdown('<p class="hero-sub">Dynamic Route Builder · Machine-Aware Grouping · NSGA-II · INR Costing · Pareto Front</p>', unsafe_allow_html=True)
+# ── Landing page ──────────────────────────────────────────────
+render_header()
 
 if not run_btn:
-    cols = st.columns(5)
-    for col, (n, l) in zip(cols, [
-        (str(len(GEOMETRY_FEATURES)),"Features"), ("41","Operations"),
-        ("200","Dataset"), (str(len(PRECEDENCE_EDGES)),"Precedence Rules"), (f"₹{USD_TO_INR:g}","Per USD")
-    ]):
-        with col:
-            st.markdown(f'<div class="stat-card"><div class="stat-num">{n}</div>'
-                        f'<div class="stat-lbl">{l}</div></div>', unsafe_allow_html=True)
+    bench = load_benchmarks()
+    tiles = [("Geometry features", len(GEOMETRY_FEATURES), "in the feature vocabulary"),
+             ("Machining operations", len(ALL_OPERATIONS), "lathe, milling and shared"),
+             ("Precedence rules", len(PRECEDENCE_EDGES), "enforced by the FSM")]
+    if "parts" in bench:
+        tiles.append(("Benchmark parts", bench["parts"], f"{bench['success_pct']:g}% planned end to end"))
+    if "vlm_f1" in bench:
+        tiles.append(("Drawing extraction F1", f"{bench['vlm_f1']:.1f}%",
+                      f"on {bench['vlm_drawings']} labelled drawings"))
+    for col, t in zip(st.columns(len(tiles)), tiles):
+        col.markdown(kpi_tile(*t), unsafe_allow_html=True)
 
-    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown('<div class="section">How a plan is produced</div>', unsafe_allow_html=True)
+    stages = [
+        ("Read the drawing", "A vision model reads the drawing twice — geometry and annotations — "
+                             "and keeps the union, with per-feature evidence and the title block."),
+        ("Build routes", "The dynamic route builder maps features to operations and groups them "
+                         "by machine; the LLM planner proposes an additional route."),
+        ("Validate", f"A finite-state machine checks every step against {len(PRECEDENCE_EDGES)} "
+                     "precedence rules; invalid routes are self-corrected or rejected."),
+        ("Score", "Time, cost and energy agents score each route from the part's material, "
+                  "dimensions, setups and batch size."),
+        ("Optimise", "NSGA-II evolves the routes with precedence-preserving crossover and "
+                     "returns the Pareto front over time, cost and energy."),
+    ]
+    for i, (col, (title, desc)) in enumerate(zip(st.columns(5), stages), start=1):
+        col.markdown(f'<div class="stage"><div class="stage-n">STEP {i:02d}</div>'
+                     f'<div class="stage-t">{title}</div><div class="stage-d">{desc}</div></div>',
+                     unsafe_allow_html=True)
+
+    st.markdown('<div class="section">Planning model</div>', unsafe_allow_html=True)
     c1, c2, c3 = st.columns(3)
-    with c1:
-        st.markdown("#### 🏭 Machine-Aware Routing")
-        st.markdown("Lathe ops 🟡 grouped together, Milling ops 🔵 grouped together. Changeover cost/time penalty applied automatically.")
-    with c2:
-        st.markdown("#### ⏱️ Realistic Time Model")
-        st.markdown(f"4 components: Machining + Tool Change (+{TOOL_CHANGE_TIME_MIN}min) + Position Change (+{POSITION_CHANGE_TIME_MIN}min) + Changeover (+{CHANGEOVER_TIME_MIN}min). Multi-pass depth calculation included.")
-    with c3:
-        st.markdown("#### 💰 INR Costing")
-        st.markdown(f"All costs in ₹ INR (1 USD = ₹{USD_TO_INR:g}). Cost = machining time × rate/min. Batch discount: >100 → 8% off, >500 → 15% off.")
-    st.caption("👈 Configure part in sidebar → click **Generate Process Plan**")
+    with c1.container(border=True):
+        st.markdown("**Machine-aware routing**")
+        st.caption("Lathe operations are grouped together and milling operations are grouped "
+                   "together, so a part needs as few machine changeovers as possible. Each "
+                   "changeover adds a time and cost penalty.")
+    with c2.container(border=True):
+        st.markdown("**Cycle-time model**")
+        st.caption(f"Machining time (multi-pass, from the part dimensions) + tool changes "
+                   f"({TOOL_CHANGE_TIME_MIN} min each) + position changes ({POSITION_CHANGE_TIME_MIN} min) "
+                   f"+ machine changeover ({CHANGEOVER_TIME_MIN} min), scaled by a material factor.")
+    with c3.container(border=True):
+        st.markdown("**Costing in ₹**")
+        st.caption(f"Machining time × operation rate × material factor, plus setup and changeover "
+                   f"costs (1 USD = ₹{USD_TO_INR:g}). Batch discount: 8 % above 100 units, "
+                   f"15 % above 500.")
+    st.info("Upload a drawing or select features in the sidebar, then choose **Generate process plan**.",
+            icon=":material/arrow_back:")
+    st.stop()
 
-else:
-    # Image upload mode mein features session_state se lo
-    if not features and "confirmed_features" in st.session_state:
-        features = st.session_state["confirmed_features"]
 
-    if not features:
-        st.error("❌ Please select at least one feature!")
-        st.stop()
+# ── Generate the plan ─────────────────────────────────────────
+if input_method == "Upload drawing" and not features and "confirmed_features" in st.session_state:
+    features = st.session_state["confirmed_features"]
 
-    part = {"material": material, "features": features,
-            "tolerance": tolerance, "batch_size": batch_size, "dims": dims}
+if not features:
+    st.error("Select at least one geometry feature, or extract them from a drawing.",
+             icon=":material/error:")
+    st.stop()
+
+part = {"material": material, "features": features,
+        "tolerance": tolerance, "batch_size": batch_size, "dims": dims}
+
+with st.spinner("Generating, validating and optimising routes…"):
     pipeline_start = time.time()
 
-    # STEP 1
-    st.markdown('<div class="step-hdr">STEP 1 — Feature Tokenization</div>', unsafe_allow_html=True)
     tok = tokenize(part)
-    if tok["success"]:
-        chips = " ".join([f"`{t}`" for t in tok["tokens"]])
-        st.success(f"✅ Token sequence: {chips}")
-    else:
-        st.error(f"❌ Tokenization failed: {tok['errors']}")
+    if not tok["success"]:
+        st.error(f"Tokenization failed: {tok['errors']}", icon=":material/error:")
         st.stop()
 
-    # STEP 2
-    st.markdown('<div class="step-hdr">STEP 2 — Machine-Aware Route Generation + NSGA-II Optimization</div>', unsafe_allow_html=True)
     pareto = run_nsga2(material, batch_size, features=features, machine_preference=pref_value, max_routes=30)
-    st.success(f"✅ Found **{len(pareto)}** Pareto-optimal route(s) — Strategy: *{pref_label}*")
-
     evo = getattr(run_nsga2, "last_evolution", None)
-    if evo:
-        with st.expander(f"🧬 NSGA-II evolution — {evo['generations']} generations, "
-                         f"hypervolume {evo['hv_initial']:.3f} → {evo['hv_final']:.3f}"):
-            st.caption("Tournament selection → precedence-preserving crossover → shift mutation → "
-                       "FSM + completeness gate → elitist (μ+λ) survival by rank and crowding distance.")
-            e1, e2, e3, e4 = st.columns(4)
-            e1.metric("Seed routes", evo["seed_size"])
-            e2.metric("Population", evo["pop_size"])
-            e3.metric("Unique routes evaluated", evo["unique_evaluated"])
-            e4.metric("Offspring rejected by FSM", evo["rejected_by_fsm"])
-            st.plotly_chart(make_convergence_chart(evo["history"]), use_container_width=True, key="evo_chart")
-            if evo["hv_final"] <= evo["hv_initial"] + 1e-9:
-                st.info("The seed routes were already on the best front found — evolution searched "
-                        f"{evo['unique_evaluated']} distinct orderings and found nothing that dominates them.")
-
-    # nsga2.py machine-preference override / incomplete-fallback status
-    # compute karta tha lekin UI kabhi dikhata hi nahi tha -- isliye jab
-    # "Prefer Lathe/Milling" ke saath koi valid route nahi bana paata tha,
-    # user ko koi warning nahi milti thi, bas silently Auto pe switch ho
-    # jaata (ya worse, ek incomplete 2-step route "valid" dikh jaata).
     gen_status = getattr(run_nsga2, "last_llm_status", None)
-    if gen_status:
-        if gen_status.get("machine_pref_overridden"):
-            st.warning(f"⚠️ {gen_status['reason']}")
-        elif gen_status.get("fallback_incomplete"):
-            st.error(f"❌ {gen_status['reason']} Neeche dikhaya gaya route features cover NAHI karta — features/tolerance/batch adjust karke dobara try karo.")
-
     test_routes = generate_valid_routes(features, max_routes=1, machine_preference=pref_value)
-    if test_routes and test_routes[0].get("warnings"):
-        for w in test_routes[0]["warnings"]:
-            st.warning(f"⚠️ {w}")
 
-    # STEP 3
-    st.markdown('<div class="step-hdr">STEP 3 — FSM Validation & Self-Correction</div>', unsafe_allow_html=True)
-    valid_routes = []
+    # FSM validation & self-correction
+    valid_routes, validation_rows = [], []
     for ind in pareto:
-        clean = [s for s in ind.steps if s != "--- Machine Changeover ---"]
+        clean = [s for s in ind.steps if s != CHANGEOVER]
         if validate_sequence(clean)["valid"]:
-            st.markdown(f"✅ `{ind.route_name}` — Valid")
+            verdict = "Valid"
             valid_routes.append(ind)
         else:
             corr = self_correct(clean, features=features, verbose=False)
             if corr["success"]:
-                st.warning(f"🔧 `{ind.route_name}` — Auto-corrected")
+                verdict = "Auto-corrected"
                 ind.steps = corr["corrected"]
                 valid_routes.append(ind)
             else:
-                st.error(f"❌ `{ind.route_name}` — Could not fix")
-
+                verdict = "Rejected"
+        validation_rows.append({"Route": ind.route_name, "Result": verdict,
+                                "Operations": len([s for s in ind.steps if s != CHANGEOVER])})
     elapsed = time.time() - pipeline_start
 
-    # ═══════════════════════════════════════════════════
-    # ROUTE ONLY MODE
-    # ═══════════════════════════════════════════════════
-    if route_only:
-        st.markdown("---")
-        st.markdown("### 🏆 Optimal Process Route")
-        # valid_routes[0] tha pehle -- pareto list mein jo bhi order mein
-        # pehle aaya, wo "optimal" ban jaata tha, actual highest-efficiency
-        # nahi. Ab genuinely best-scoring route select karte hain.
-        best_ind = None
-        best_eff_ro = -1
-        for ind in valid_routes:
-            eff_ro = efficiency_agent(time_agent(ind.steps, material),
-                                       cost_agent(ind.steps, material, batch_size),
-                                       energy_agent(ind.steps, material))
-            if eff_ro > best_eff_ro:
-                best_eff_ro = eff_ro
-                best_ind = ind
-        best_steps = best_ind.steps if best_ind else None
-        best_route_name = best_ind.route_name if best_ind else ""
-
-        if best_steps:
-            origin_badge = ""
-            if best_route_name.startswith("Route_LLM"):
-                was_corrected = "corrected" in best_route_name
-                origin_badge = (f" &nbsp;|&nbsp; 🤖 **AI-Suggested Route**"
-                               f"{' (self-corrected)' if was_corrected else ' (validated as-is)'}")
-            st.markdown(f"**Machine Type:** `{get_route_label(best_steps)}` &nbsp;|&nbsp; **Strategy:** {pref_label} &nbsp;|&nbsp; **Pipeline Time:** {elapsed:.2f}s{origin_badge}")
-            st.markdown(f'<div class="route-box">{make_route_flow(best_steps)}</div>', unsafe_allow_html=True)
-            st.caption("🟡 Yellow=Lathe | 🔵 Blue=Milling | 🟣 Purple=Shared | ⚫ Dark=Universal | ⚙=Changeover")
-
-            clean = [s for s in best_steps if s != "--- Machine Changeover ---"]
-            if is_complete(clean, features):
-                st.success(f"✅ Completeness Verified — All {len(features)} feature(s) covered")
-            show_fsm_trace(best_steps, key="ro_fsm_trace")
-
-            # Rough time breakdown
-            st.markdown("---")
-            st.markdown("#### ⏱️ Time Breakdown (Reference Dimensions)")
-            st.caption("Ø25mm, L=50mm, depth=20mm — switch to Full Analysis for exact dimensions.")
-
-            rough_t   = time_agent(best_steps, material)
-            rough_c   = cost_agent(best_steps, material, batch_size)
-            rough_e   = energy_agent(best_steps, material)
-            rough_eff = efficiency_agent(rough_t, rough_c, rough_e)
-            rough_bd  = time_breakdown(best_steps, material)
-
-            b1,b2,b3,b4,b5 = st.columns(5)
-            with b1: st.metric("🔧 Machining", f"{rough_bd['machining_time']} min")
-            with b2: st.metric("🔩 Tool Change", f"{rough_bd['tool_change_time']} min",
-                        delta=f"{rough_bd['tool_changes']} × {TOOL_CHANGE_TIME_MIN}min", delta_color="off")
-            with b3: st.metric("📐 Position", f"{rough_bd['position_change_time']} min",
-                        delta=f"{rough_bd['position_changes']} × {POSITION_CHANGE_TIME_MIN}min", delta_color="off")
-            with b4: st.metric("⚙️ Changeover", f"{rough_bd['changeover_time']} min",
-                        delta=f"{rough_bd['changeovers']} × {CHANGEOVER_TIME_MIN}min", delta_color="off")
-            with b5: st.metric("📊 TOTAL", f"{rough_t} min")
-
-            st.caption(f"ℹ️ Material factor for **{material}**: {rough_bd['material_factor']}×. "
-                       f"Same-tool-group ops do **not** incur tool change time.")
-
-            if rough_bd['tool_changes'] > 0 or rough_bd['position_changes'] > 0:
-                lines = []
-                prev = None
-                tc_n = pc_n = 0
-                for i, step in enumerate(best_steps):
-                    if i == 0: prev = step; continue
-                    if step in ("Inspection", "--- Machine Changeover ---"): prev = step; continue
-                    if prev == "--- Machine Changeover ---": prev = step; continue
-                    same = any(prev in g and step in g for g in SAME_TOOL_GROUPS)
-                    if not same:
-                        tc_n += 1
-                        lines.append(f"🔩 **Tool Change #{tc_n}:** `{prev}` → `{step}` (+{TOOL_CHANGE_TIME_MIN} min)")
-                    if prev not in ("Facing",):
-                        pc_n += 1
-                        lines.append(f"📐 **Position Change #{pc_n}:** After `{prev}`, re-clamped before `{step}` (+{POSITION_CHANGE_TIME_MIN} min)")
-                    prev = step
-                if lines:
-                    with st.expander(f"ℹ️ Where changes occurred ({rough_bd['tool_changes']} tool + {rough_bd['position_changes']} position)", expanded=True):
-                        for line in lines:
-                            st.markdown(f"- {line}")
-
-            st.plotly_chart(make_time_bar(rough_bd), use_container_width=True, key="ro_time_bar")
-
-            ec1,ec2,ec3 = st.columns(3)
-            with ec1: st.metric("💰 Est. Cost",  f"₹{rough_c:,.0f}")
-            with ec2: st.metric("⚡ Est. Energy", f"{rough_e} kWh")
-            with ec3: st.metric("📊 Efficiency",  f"{rough_eff}/100")
-
-            st.info("💡 Rough estimates. Use **Route + Full Analysis** for dimension-specific accuracy.")
-
-            st.markdown("---")
-            st.markdown("#### 📈 Pareto Front")
-
-            ro_data = []
-            for ind in valid_routes:
-                rt   = time_agent(ind.steps, material)
-                rc   = cost_agent(ind.steps, material, batch_size)
-                re_  = energy_agent(ind.steps, material)
-                reff = efficiency_agent(rt, rc, re_)
-                ro_data.append({"route": ind.route_name, "steps": ind.steps,
-                                "t": rt, "c": rc, "e": re_, "eff": reff,
-                                "label": get_route_label(ind.steps)})
-
-            # Kuch features (Hole, Thread, Face, Boss, Keyway, Groove,
-            # Turning, Contour_3D) ke multiple ALTERNATIVE operation-chains
-            # hain (e.g. Hole = Drilling, ya Drilling+Reaming, ya
-            # Drilling+Boring -- teeno alag). Route Builder inhe already
-            # explore karta hai jab max_routes zyada diya jaaye, aur har
-            # alternative ka Time/Cost/Energy genuinely alag hota hai --
-            # isliye yahan explicitly zyada candidates maang ke Pareto
-            # front mein ye asli diversity bhi shaamil kar lete hain
-            # (koi fake/duplicate data nahi, sirf jo already exist karta
-            # hai use surface karte hain).
-            if len(ro_data) < 5:
-                extra_routes = generate_valid_routes(features, max_routes=50, machine_preference=pref_value)
-                for r in extra_routes:
-                    clean_check = [s for s in r["steps"] if s != "--- Machine Changeover ---"]
-                    if not is_complete(clean_check, features):
-                        continue
-                    if not validate_sequence(clean_check)["valid"]:
-                        continue
-                    rt   = time_agent(r["steps"], material)
-                    rc   = cost_agent(r["steps"], material, batch_size)
-                    re_  = energy_agent(r["steps"], material)
-                    reff = efficiency_agent(rt, rc, re_)
-                    ro_data.append({"route": f"Route_Alt_{len(ro_data)+1}", "steps": r["steps"],
-                                    "t": rt, "c": rc, "e": re_, "eff": reff,
-                                    "label": get_route_label(clean_check)})
-
-            if len(ro_data) >= 2:
-                ro_data.sort(key=lambda x: -x["eff"])
-                drew_chart = make_pareto_charts(ro_data, best_route_name, "ro_pareto")
-                if not drew_chart:
-                    st.info("All candidate routes for this feature combination converge to the same Time/Cost/Energy — nothing distinct to plot on a Pareto chart.")
-            elif len(ro_data) == 1:
-                st.info("Only one distinct valid route found for this feature combination — not enough points for a Pareto chart.")
-
-            if len(valid_routes) > 1:
-                with st.expander(f"📋 All {len(valid_routes)} valid routes"):
-                    for i, ind in enumerate(valid_routes):
-                        rt = time_agent(ind.steps, material)
-                        st.markdown(f"**Route {i+1}:** {' → '.join(ind.steps)} &nbsp;|&nbsp; ~{rt} min")
-
-            st.markdown("#### Feature → Operation Mapping")
-            for feat in features:
-                ops  = FEATURE_TO_OPERATIONS[feat]["alternatives"][0]
-                m    = get_machine_type(feat)
-                icon = "🟡" if m=="Lathe" else "🔵" if m=="Milling" else "🟣"
-                st.markdown(f"{icon} **{feat}** ({m}) → {', '.join(ops)}")
-
-            st.balloons()
-        else:
-            st.error("❌ No valid route found.")
-        st.stop()
-
-    # ═══════════════════════════════════════════════════
-    # FULL ANALYSIS MODE
-    # ═══════════════════════════════════════════════════
-    st.markdown('<div class="step-hdr">STEP 4 — Multi-Agent Evaluation (Time · Cost · Energy · Efficiency)</div>', unsafe_allow_html=True)
-    agent_data = []
-    best = None
-    best_eff = -1
-
+    # Multi-agent evaluation
+    agent_data, best = [], None
     for ind in valid_routes:
         t   = time_agent(ind.steps, material, dims)
         c   = cost_agent(ind.steps, material, batch_size, dims)
         e   = energy_agent(ind.steps, material, dims)
         eff = efficiency_agent(t, c, e)
-        has_co = "--- Machine Changeover ---" in ind.steps
-
-        agent_data.append({
-            "Route": ind.route_name,
-            "Machine Type": get_route_label(ind.steps),
-            "Changeover": "Yes ⚙️" if has_co else "No",
-            "Time (min)": t, "Cost (₹)": c,
-            "Energy (kWh)": e, "Efficiency": eff
-        })
-
-        if eff > best_eff:
-            best_eff = eff
+        has_co = CHANGEOVER in ind.steps
+        agent_data.append({"Route": ind.route_name, "Machines": get_route_label(ind.steps),
+                           "Changeover": "Yes" if has_co else "No",
+                           "Time (min)": t, "Cost (₹)": c, "Energy (kWh)": e, "Efficiency": eff})
+        if best is None or eff > best["eff"]:
             best = {"route": ind.route_name, "steps": ind.steps,
                     "t": t, "c": c, "e": e, "eff": eff, "changeover": has_co}
 
-    st.dataframe(agent_data, use_container_width=True, hide_index=True)
+    pareto_data = [{"route": r["Route"], "steps": None, "t": r["Time (min)"], "c": r["Cost (₹)"],
+                    "e": r["Energy (kWh)"], "eff": r["Efficiency"], "label": r["Machines"]}
+                   for r in agent_data]
+    # Route-only mode: some features have alternative operation chains (e.g. a
+    # hole by drilling, drilling + reaming or drilling + boring). When the
+    # front is small, surface those genuinely different alternatives too.
+    if route_only and len({(d["t"], d["c"], d["e"]) for d in pareto_data}) < 5:
+        for r in generate_valid_routes(features, max_routes=50, machine_preference=pref_value):
+            clean_check = [s for s in r["steps"] if s != CHANGEOVER]
+            if not is_complete(clean_check, features) or not validate_sequence(clean_check)["valid"]:
+                continue
+            rt, rc, re_ = (time_agent(r["steps"], material, dims),
+                           cost_agent(r["steps"], material, batch_size, dims),
+                           energy_agent(r["steps"], material, dims))
+            pareto_data.append({"route": f"Route_Alt_{len(pareto_data) + 1}", "steps": r["steps"],
+                                "t": rt, "c": rc, "e": re_, "eff": efficiency_agent(rt, rc, re_),
+                                "label": get_route_label(clean_check)})
 
-    if len(agent_data) >= 2:
-        st.markdown("#### 📈 Pareto Front — Time vs Cost vs Energy")
-        st.caption("Each point = one Pareto-optimal route. ⭐ = selected optimal.")
-        fa_data = [{"route": r["Route"], "t": r["Time (min)"], "c": r["Cost (₹)"],
-                    "e": r["Energy (kWh)"], "eff": r["Efficiency"],
-                    "label": r["Machine Type"]} for r in agent_data]
-        drew_chart = make_pareto_charts(fa_data, best["route"] if best else "", "fa_pareto")
-        if not drew_chart:
-            st.info("All candidate routes converge to the same Time/Cost/Energy — nothing distinct to plot on a Pareto chart.")
 
-    comp = make_comparison_chart(agent_data)
-    if comp:
-        st.caption("📊 Route Comparison (Cost ÷ 100 for scale)")
-        st.plotly_chart(comp, use_container_width=True, key="fa_comp")
+# ── Results ───────────────────────────────────────────────────
+st.markdown(
+    f'<div class="context"><b>{esc(material)}</b> · tolerance <b>{esc(tolerance)}</b> · '
+    f'batch <b>{batch_size:,}</b> · {len(features)} feature{"s" if len(features) != 1 else ""} · '
+    f'{esc(pref_label)} · {"reference dimensions" if route_only else "Ø{:g} × {:g} mm".format(dims["diameter"], dims["length"])}'
+    f' · planned in {elapsed:.2f} s</div>', unsafe_allow_html=True)
 
-    st.markdown("---")
-    st.markdown("### 🏆 Optimal Process Plan")
+# Machine-preference overrides and incomplete fallbacks from nsga2.py
+if gen_status:
+    if gen_status.get("machine_pref_overridden"):
+        st.warning(gen_status["reason"], icon=":material/warning:")
+    elif gen_status.get("fallback_incomplete"):
+        st.error(f"{gen_status['reason']} The route below does NOT cover every feature — adjust the "
+                 "features, tolerance or batch size and try again.", icon=":material/error:")
+if test_routes and test_routes[0].get("warnings"):
+    for w in test_routes[0]["warnings"]:
+        st.warning(w, icon=":material/warning:")
 
-    if best:
-        origin_badge = ""
-        if best["route"].startswith("Route_LLM"):
-            was_corrected = "corrected" in best["route"]
-            origin_badge = (f" &nbsp;|&nbsp; 🤖 **AI-Suggested Route**"
-                           f"{' (self-corrected by Route Builder)' if was_corrected else ' (validated as-is)'}")
-        st.markdown(f"**Machine Type:** `{get_route_label(best['steps'])}` &nbsp;|&nbsp; **Strategy:** {pref_label} &nbsp;|&nbsp; **Pipeline Time:** {elapsed:.2f}s{origin_badge}")
+if not best:
+    st.error("No valid route found. Try different features or another machine strategy.",
+             icon=":material/error:")
+    with st.expander("Validation log"):
+        st.dataframe(validation_rows, width="stretch", hide_index=True)
+    st.stop()
 
-        c1,c2,c3,c4,c5 = st.columns(5)
-        with c1: st.metric("⏱️ Total Time",   f"{best['t']} min")
-        with c2: st.metric("💰 Total Cost",   f"₹{best['c']:,.2f}")
-        with c3: st.metric("⚡ Energy",        f"{best['e']} kWh")
-        with c4: st.metric("📊 Efficiency",    f"{best['eff']}/100")
-        with c5: st.metric("⚙️ Changeovers",   "1" if best["changeover"] else "0")
+# KPI row
+k1, k2, k3, k4, k5 = st.columns(5)
+k1.metric("Cycle time", f"{best['t']} min", border=True)
+k2.metric("Unit cost", f"₹{best['c']:,.2f}", border=True)
+k3.metric("Energy", f"{best['e']} kWh", border=True)
+k4.metric("Efficiency score", f"{best['eff']}/100", border=True)
+k5.metric("Machine changeovers", best["steps"].count(CHANGEOVER), border=True)
 
-        st.markdown(f'<div class="route-box">{make_route_flow(best["steps"])}</div>', unsafe_allow_html=True)
-        st.caption("🟡 Yellow=Lathe | 🔵 Blue=Milling | 🟣 Purple=Shared | ⚫ Dark=Universal | ⚙=Changeover")
+# Optimal operation sequence
+st.markdown('<div class="section">Optimal operation sequence</div>', unsafe_allow_html=True)
+st.markdown(make_route_flow(best["steps"]), unsafe_allow_html=True)
+origin = ""
+if best["route"].startswith("Route_LLM"):
+    origin = (" · <b>LLM-suggested route</b> "
+              + ("(self-corrected)" if "corrected" in best["route"] else "(validated as-is)"))
+st.markdown(f'<div class="meta">Route <b>{esc(best["route"])}</b> · {esc(get_route_label(best["steps"]))}'
+            f' · {len(agent_data)} valid route{"s" if len(agent_data) != 1 else ""} on the front{origin}</div>',
+            unsafe_allow_html=True)
+clean_steps = [s for s in best["steps"] if s != CHANGEOVER]
+complete = is_complete(clean_steps, features)
+fsm = validate_sequence(best["steps"])
+st.markdown(pill(complete, f"All {len(features)} features covered" if complete else "Completeness check failed")
+            + pill(fsm["valid"], f"FSM accepted · {fsm['final_state']}" if fsm["valid"]
+                   else f"FSM rejected · {fsm['final_state']}"),
+            unsafe_allow_html=True)
 
-        clean_steps = [s for s in best["steps"] if s != "--- Machine Changeover ---"]
-        if is_complete(clean_steps, features):
-            st.success(f"✅ Completeness Verified — All {len(features)} feature(s) covered")
-        else:
-            st.error("❌ Completeness check failed")
-        show_fsm_trace(best["steps"], key="fa_fsm_trace")
+with st.expander("Feature → operation mapping", icon=":material/account_tree:"):
+    st.dataframe([{"Feature": f, "Machine": machine_name(get_machine_type(f)),
+                   "Operations": " → ".join(FEATURE_TO_OPERATIONS[f]["alternatives"][0])}
+                  for f in features], width="stretch", hide_index=True)
 
-        st.markdown("---")
-        st.markdown("#### ⏱️ Time Breakdown — How Total Time is Calculated")
-        bd = time_breakdown(best["steps"], material, dims)
+st.write("")
+tab_cost, tab_trade, tab_opt, tab_val = st.tabs([
+    ":material/schedule: Time & cost", ":material/scatter_plot: Trade-offs",
+    ":material/model_training: Optimizer", ":material/fact_check: Validation"])
 
-        b1,b2,b3,b4,b5 = st.columns(5)
-        with b1: st.metric("🔧 Machining Time",      f"{bd['machining_time']} min",
-                    help="Pure cutting/forming time per operation")
-        with b2: st.metric("🔩 Tool Change Time",    f"{bd['tool_change_time']} min",
-                    delta=f"{bd['tool_changes']} × {TOOL_CHANGE_TIME_MIN}min each", delta_color="off")
-        with b3: st.metric("📐 Position Change Time",f"{bd['position_change_time']} min",
-                    delta=f"{bd['position_changes']} × {POSITION_CHANGE_TIME_MIN}min each", delta_color="off")
-        with b4: st.metric("⚙️ Changeover Time",     f"{bd['changeover_time']} min",
-                    delta=f"{bd['changeovers']} × {CHANGEOVER_TIME_MIN}min each", delta_color="off")
-        with b5: st.metric("📊 TOTAL",               f"{best['t']} min",
-                    delta=f"Material factor: {bd['material_factor']}×", delta_color="off")
+# ── Tab: time & cost ──────────────────────────────────────────
+with tab_cost:
+    if route_only:
+        st.info("Route-only mode uses reference dimensions (Ø25 × 50 mm, depth 20 mm). Switch to "
+                "**Full analysis** to plan with the part's own dimensions.", icon=":material/info:")
+    bd = time_breakdown(best["steps"], material, dims)
+    st.markdown('<div class="section">Cycle time</div>', unsafe_allow_html=True)
+    b1, b2, b3, b4 = st.columns(4)
+    b1.metric("Machining", f"{bd['machining_time']} min", help="Cutting / forming time of all operations")
+    b2.metric("Tool changes", f"{bd['tool_change_time']} min",
+              delta=f"{bd['tool_changes']} × {TOOL_CHANGE_TIME_MIN} min", delta_color="off", delta_arrow="off")
+    b3.metric("Position changes", f"{bd['position_change_time']} min",
+              delta=f"{bd['position_changes']} × {POSITION_CHANGE_TIME_MIN} min", delta_color="off", delta_arrow="off")
+    b4.metric("Changeover", f"{bd['changeover_time']} min",
+              delta=f"{bd['changeovers']} × {CHANGEOVER_TIME_MIN} min", delta_color="off", delta_arrow="off")
+    show_chart(make_time_bar(bd), "time_bar")
+    st.caption(f"Material factor for {material}: {bd['material_factor']}×. Operations in the same tool "
+               "group do not incur a tool change.")
 
-        st.caption(f"ℹ️ Material factor for **{material}**: {bd['material_factor']}×. "
-                   f"Same-tool-group ops do **not** incur tool change time.")
+    events = change_events(best["steps"])
+    if events:
+        with st.expander(f"Where setup changes occur — {bd['tool_changes']} tool, "
+                         f"{bd['position_changes']} position"):
+            st.dataframe(events, width="stretch", hide_index=True)
+    with st.expander("Per-operation time detail"):
+        st.dataframe(op_detail_rows(best["steps"], bd["material_factor"]), width="stretch", hide_index=True)
 
-        if bd['tool_changes'] > 0 or bd['position_changes'] > 0:
-            lines = []
-            prev = None
-            tc_n = pc_n = 0
-            for i, step in enumerate(best["steps"]):
-                if i == 0: prev = step; continue
-                if step in ("Inspection","--- Machine Changeover ---"): prev = step; continue
-                if prev == "--- Machine Changeover ---": prev = step; continue
-                same = any(prev in g and step in g for g in SAME_TOOL_GROUPS)
-                if not same:
-                    tc_n += 1
-                    lines.append(f"🔩 **Tool Change #{tc_n}:** `{prev}` → `{step}` (+{TOOL_CHANGE_TIME_MIN} min)")
-                if prev not in ("Facing",):
-                    pc_n += 1
-                    lines.append(f"📐 **Position Change #{pc_n}:** After `{prev}`, re-clamped before `{step}` (+{POSITION_CHANGE_TIME_MIN} min)")
-                prev = step
-            if lines:
-                with st.expander(f"ℹ️ Where changes occurred ({bd['tool_changes']} tool + {bd['position_changes']} position)", expanded=True):
-                    for line in lines:
-                        st.markdown(f"- {line}")
+    cc = cost_components(best["steps"], material, batch_size, dims)
+    st.markdown('<div class="section">Unit cost (₹)</div>', unsafe_allow_html=True)
+    cc1, cc2, cc3, cc4 = st.columns(4)
+    cc1.metric("Machining", f"₹{cc['machining']:,.0f}",
+               help=f"Time × rate per minute × {cc['mat_factor']}× material factor")
+    cc2.metric("Setup", f"₹{cc['tool'] + cc['pos']:,.0f}",
+               delta=f"tool ₹{cc['tool']:,.0f} + position ₹{cc['pos']:,.0f}", delta_color="off", delta_arrow="off")
+    cc3.metric("Changeover", f"₹{cc['co']:,.0f}",
+               delta=f"{cc['co_count']} × ₹{cc['co_rate']:,}", delta_color="off", delta_arrow="off")
+    cc4.metric("Batch discount", f"−₹{cc['disc']:,.0f}",
+               delta=f"{cc['disc_pct']} % for {batch_size:,} units", delta_color="off", delta_arrow="off")
+    left, right = st.columns([3, 2], gap="medium")
+    with left:
+        show_chart(make_cost_waterfall(cc), "cost_waterfall")
+    with right:
+        show_chart(make_score_bar(agent_scores(best["t"], best["c"], best["e"], best["eff"])), "score_bar")
+    st.caption(f"Cost agent result: ₹{best['c']:,.2f} per unit · {material} cost factor {cc['mat_factor']}× "
+               f"· 1 USD = ₹{USD_TO_INR:g}")
 
-        st.plotly_chart(make_time_bar(bd), use_container_width=True, key="fa_time_bar")
-
-        with st.expander("📋 Per-Operation Time Detail"):
-            op_rows = []
-            prev = None
-            for step in best["steps"]:
-                if step == "--- Machine Changeover ---":
-                    op_rows.append({"Operation": "⚙️ Machine Changeover", "Machine": "Setup",
-                                    "Base Time": "—", "After Factor": "—",
-                                    "Tool Change": "—", "Position Change": "—",
-                                    "Note": f"+{CHANGEOVER_TIME_MIN} min penalty"})
-                    prev = step; continue
-                mtype = ("Lathe" if step in LATHE_ONLY_OPS
-                         else "Milling" if step in MILLING_ONLY_OPS
-                         else "Shared" if step not in ("Facing","Inspection") else "Universal")
-                base   = BASE_TIMES.get(step, 5)
-                factor = bd['material_factor']
-                tc_note = "—"
-                if prev and prev != "--- Machine Changeover ---" and step != "Inspection" and prev != "Facing":
-                    same = any(prev in g and step in g for g in SAME_TOOL_GROUPS)
-                    tc_note = "0 (same tool group)" if same else f"+{TOOL_CHANGE_TIME_MIN} min"
-                pc_note = "—"
-                if prev and prev not in ("Facing","--- Machine Changeover ---") and step != "Inspection":
-                    pc_note = f"+{POSITION_CHANGE_TIME_MIN} min"
-                op_rows.append({"Operation": step, "Machine": mtype,
-                                "Base Time": f"{base} min",
-                                "After Factor": f"{round(base*factor,2)} min",
-                                "Tool Change": tc_note, "Position Change": pc_note, "Note": ""})
-                prev = step
-            st.dataframe(op_rows, use_container_width=True, hide_index=True)
-
-        st.markdown("---")
-        st.markdown("#### 💰 Cost Breakdown (₹ INR)")
-        from agents import (_COST_PER_MIN, _MATERIAL_COST_FACTOR,
-                            _count_setup_events, _op_time,
-                            CHANGEOVER_COST_INR, TOOL_CHANGE_COST_INR,
-                            POSITION_CHANGE_COST_INR)
-
-        mat_factor = _MATERIAL_COST_FACTOR.get(material, 1.0)
-        machining_cost = round(sum(
-            _op_time(s, material, dims) * _COST_PER_MIN.get(s, 180)
-            for s in best["steps"] if s != "--- Machine Changeover ---"
-        ) * mat_factor, 0)
-        co_count      = best["steps"].count("--- Machine Changeover ---")
-        tc_c, pc_c    = _count_setup_events(best["steps"])
-        tool_cost     = round(tc_c * TOOL_CHANGE_COST_INR, 0)
-        pos_cost      = round(pc_c * POSITION_CHANGE_COST_INR, 0)
-        co_cost       = round(co_count * CHANGEOVER_COST_INR, 0)
-        subtotal      = machining_cost + tool_cost + pos_cost + co_cost
-        disc_pct      = 15 if batch_size > 500 else 8 if batch_size > 100 else 0
-        disc_amt      = round(subtotal * disc_pct / 100, 0)
-
-        cc1,cc2,cc3,cc4 = st.columns(4)
-        with cc1: st.metric("🔧 Machining Cost",  f"₹{machining_cost:,.0f}",
-                    help=f"Time × rate/min × {mat_factor}× material factor")
-        with cc2: st.metric("🔩 Setup Cost",       f"₹{tool_cost+pos_cost:,.0f}",
-                    delta=f"Tool:₹{tool_cost:,.0f} + Pos:₹{pos_cost:,.0f}", delta_color="off")
-        with cc3: st.metric("⚙️ Changeover Cost",  f"₹{co_cost:,.0f}",
-                    delta=f"{co_count} × ₹{CHANGEOVER_COST_INR}", delta_color="off")
-        with cc4: st.metric("🏷️ Batch Discount",   f"-₹{disc_amt:,.0f}",
-                    delta=f"{disc_pct}% for batch={batch_size}",
-                    delta_color="inverse" if disc_pct>0 else "off")
-
-        fig_cost = go.Figure(go.Bar(
-            x=["Machining", "Tool & Position Setup", "Changeover", "Discount (-)"],
-            y=[machining_cost, tool_cost+pos_cost, co_cost, -disc_amt],
-            marker_color=["#3b82f6","#f59e0b","#ef4444","#10b981"],
-            text=[f"₹{machining_cost:,.0f}", f"₹{tool_cost+pos_cost:,.0f}",
-                  f"₹{co_cost:,.0f}", f"-₹{disc_amt:,.0f}"],
-            textposition="outside"
-        ))
-        fig_cost.add_hline(y=0, line_color="gray", line_width=0.5)
-        fig_cost.update_layout(
-            title=f"Cost Distribution — Final: ₹{best['c']:,.2f} per unit",
-            yaxis_title="Cost (₹ INR)",
-            margin=dict(l=40,r=20,t=40,b=30), height=300,
-            paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
-            showlegend=False
-        )
-        st.plotly_chart(fig_cost, use_container_width=True, key="fa_cost_bar")
-        st.caption(f"Material: **{material}** ({mat_factor}×) | 1 USD = ₹{USD_TO_INR:g} | Batch: {batch_size} units")
-
-        st.markdown("---")
-        cl, cr = st.columns([1,1])
-        with cl:
-            st.markdown("#### Agent Score Breakdown")
-            st.plotly_chart(make_radar(best["t"], best["c"], best["e"], best["eff"]),
-                            use_container_width=True, key="fa_radar")
-        with cr:
-            st.markdown("#### Feature → Operation Mapping")
-            for feat in features:
-                ops  = FEATURE_TO_OPERATIONS[feat]["alternatives"][0]
-                m    = get_machine_type(feat)
-                icon = "🟡" if m=="Lathe" else "🔵" if m=="Milling" else "🟣"
-                st.markdown(f"{icon} **{feat}** ({m}) → {', '.join(ops)}")
-            st.markdown("---")
-            st.markdown(f"**Batch Discount:** {disc_pct}% (-₹{disc_amt:,.0f})")
-            st.markdown(f"**Material Factor:** {mat_factor}×")
-
-        st.balloons()
-
+# ── Tab: trade-offs ───────────────────────────────────────────
+with tab_trade:
+    st.markdown('<div class="section">Pareto front</div>', unsafe_allow_html=True)
+    n_alt = sum(d["route"].startswith("Route_Alt_") for d in pareto_data)
+    if n_alt:
+        st.caption(f"Includes {n_alt} alternative operation chain{'s' if n_alt != 1 else ''} for the "
+                   "same features (e.g. a hole by drilling, drilling + reaming or drilling + boring).")
+    if len(pareto_data) >= 2:
+        if not make_pareto_charts(pareto_data, best["route"], "pareto"):
+            st.info("Every candidate route converges to the same time, cost and energy, so there is "
+                    "no trade-off to plot.", icon=":material/info:")
     else:
-        st.error("❌ No valid route found. Try different features or strategy.")
+        st.info("Only one distinct valid route exists for this feature set — there is no trade-off to plot.",
+                icon=":material/info:")
+
+    st.markdown('<div class="section">Route comparison</div>', unsafe_allow_html=True)
+    # Routes that differ only in step order have identical objectives: show one row per result.
+    grouped = {}
+    for r in sorted(agent_data, key=lambda r: -r["Efficiency"]):
+        k = (r["Time (min)"], r["Cost (₹)"], r["Energy (kWh)"])
+        if k not in grouped:
+            grouped[k] = dict(r, Orderings=1)
+        else:
+            grouped[k]["Orderings"] += 1
+            if r["Route"] == best["route"]:
+                grouped[k]["Route"] = best["route"]
+    ranked = list(grouped.values())
+    if len(ranked) >= 2:
+        show_chart(make_comparison_chart(ranked, best["route"]), "route_comparison")
+    if len(ranked) < len(agent_data):
+        st.caption(f"{len(agent_data)} valid routes give {len(ranked)} distinct result"
+                   f"{'s' if len(ranked) != 1 else ''}; routes that differ only in step order are "
+                   "grouped (see Orderings).")
+    st.dataframe(
+        [dict(r, Selected="●" if r["Route"] == best["route"] else "") for r in ranked],
+        width="stretch", hide_index=True,
+        column_order=["Selected", "Route", "Machines", "Changeover", "Orderings", "Time (min)",
+                      "Cost (₹)", "Energy (kWh)", "Efficiency"],
+        column_config={
+            "Selected": st.column_config.TextColumn("", width="small"),
+            "Time (min)": st.column_config.NumberColumn(format="%.2f"),
+            "Cost (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+            "Energy (kWh)": st.column_config.NumberColumn(format="%.2f"),
+            "Efficiency": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.1f"),
+        })
+    with st.expander("Operation sequences of all valid routes"):
+        for ind in valid_routes:
+            st.markdown(f"**{ind.route_name}** — {' → '.join(s if s != CHANGEOVER else '*changeover*' for s in ind.steps)}")
+
+# ── Tab: optimizer ────────────────────────────────────────────
+with tab_opt:
+    if evo:
+        st.markdown('<div class="section">NSGA-II evolution</div>', unsafe_allow_html=True)
+        st.caption("Tournament selection → precedence-preserving crossover → shift mutation → "
+                   "FSM and completeness gate → elitist (μ + λ) survival by rank and crowding distance. "
+                   "During evolution routes are scored at reference dimensions (Ø25 × 50 mm); the "
+                   "selected plan is then re-scored with the part's own dimensions.")
+        e1, e2, e3, e4, e5 = st.columns(5)
+        e1.metric("Generations", evo["generations"], border=True)
+        e2.metric("Population", evo["pop_size"], border=True)
+        e3.metric("Seed routes", evo["seed_size"], border=True)
+        e4.metric("Routes evaluated", evo["unique_evaluated"], border=True)
+        e5.metric("Rejected by FSM", evo["rejected_by_fsm"], border=True)
+        hv_gain = evo["hv_final"] - evo["hv_initial"]
+        st.markdown(f'<div class="meta">Hypervolume <b>{evo["hv_initial"]:.3f} → {evo["hv_final"]:.3f}</b>'
+                    f' ({"+" if hv_gain >= 0 else ""}{hv_gain:.3f})</div>', unsafe_allow_html=True)
+        if evo.get("history"):
+            g1, g2 = st.columns(2, gap="medium")
+            fig_hv, fig_t = make_convergence_charts(evo["history"])
+            with g1:
+                show_chart(fig_hv, "evo_hv")
+            with g2:
+                show_chart(fig_t, "evo_time")
+        if evo["hv_final"] <= evo["hv_initial"] + 1e-9:
+            st.info("The seed routes were already on the best front found — the search evaluated "
+                    f"{evo['unique_evaluated']} distinct orderings and none dominated them.",
+                    icon=":material/info:")
+    else:
+        st.info("Evolution statistics are not available for this run.", icon=":material/info:")
+
+# ── Tab: validation ───────────────────────────────────────────
+with tab_val:
+    st.markdown('<div class="section">Feature tokens</div>', unsafe_allow_html=True)
+    st.code(" ".join(str(t) for t in tok["tokens"]), language="text")
+    st.markdown('<div class="section">Route validation</div>', unsafe_allow_html=True)
+    n_ok = sum(r["Result"] != "Rejected" for r in validation_rows)
+    st.caption(f"{n_ok} of {len(validation_rows)} Pareto routes passed the FSM "
+               "(directly or after self-correction).")
+    st.dataframe(validation_rows, width="stretch", hide_index=True)
+    st.markdown('<div class="section">FSM trace — selected route</div>', unsafe_allow_html=True)
+    render_fsm_trace(best["steps"])

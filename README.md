@@ -196,14 +196,16 @@ The selected route is run through an explicit finite-state machine (see [FSM Val
 
 ### Step 8 — Dashboard Output
 
-- **Color-coded route flow** — amber (Lathe), blue (Milling), purple (Shared), dark (Facing/Inspection), dashed amber (Machine Changeover).
-- **Time Breakdown** — five metrics (Machining, Tool Change, Position Change, Changeover, Total) with a bar chart.
-- **"Where changes occurred"** — an expandable, line-by-line trace of every tool change and position change and its cause.
-- **Pareto Front** — interactive 3D (Time × Cost × Energy) and 2D (Time vs Cost, bubble = Energy) charts, with the selected route highlighted.
-- **Completeness verification** — explicit confirmation that every requested feature is covered.
-- **Feature → Operation mapping** — which operation(s) satisfy each requested feature, and on which machine.
-- **NSGA-II convergence** — hypervolume and best time per generation, plus seed size, routes evaluated and offspring rejected by the FSM.
-- **FSM trace** — every state transition of the selected route.
+The sidebar is organised in three steps: **Drawing & features** (upload a PNG / JPG / PDF drawing and extract, or select features manually), **Planning** (Route only / Full analysis, machine strategy) and **Part** (material, tolerance, batch size, dimensions; pre-filled from the drawing's title block). The landing page shows the system's key figures (live from the code and the benchmark files) and the five pipeline stages.
+
+A generated plan opens with a KPI row (cycle time, unit cost, energy, efficiency, changeovers) and the **optimal operation sequence**: numbered steps colour-coded by machine (lathe, milling, lathe-or-mill, any machine; changeovers dashed), plus completeness and FSM verdicts. Details are in four tabs:
+
+- **Time & cost** — cycle-time components (machining, tool changes, position changes, changeover), where each setup change occurs, per-operation detail, a unit-cost waterfall (machining → setup → changeover → batch discount → unit cost) and normalised agent scores.
+- **Trade-offs** — Pareto front in 2D (time vs cost, marker size = energy) and 3D, small-multiple bar charts comparing routes on each objective, and a route table in which routes that differ only in step order are grouped.
+- **Optimizer** — NSGA-II run statistics, and hypervolume and best time per generation as two separate charts.
+- **Validation** — feature tokens, the FSM verdict for every Pareto route, and the state-by-state FSM trace of the selected route.
+
+Charts use one colour-vision-safe palette and a shared Plotly template. The theme is set in `week6/.streamlit/config.toml`.
 
 ---
 
