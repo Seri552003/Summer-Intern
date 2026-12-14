@@ -128,7 +128,10 @@ python generate_test_drawings.py          # from the repo root (already committe
 cd week1
 python evaluate_extraction.py             # needs GROQ_API_KEY, ~2 calls per drawing
 python evaluate_extraction.py --rescore   # re-score saved predictions without API calls
+python evaluate_extraction.py --resume    # keep finished drawings, run only the rest
 ```
+
+Groq's free tier has a **daily** token quota, which covers about 20 drawings (two passes each). When it is reached, the run stops, saves what it has, and tells you to finish later with `--resume`. Drawings whose extraction failed (API error or quota) are listed as "not scored" rather than counted as misses, and all three modes are compared on the same set of fully completed drawings.
 
 The script reports **precision, recall, F1 and exact-match rate** for the geometry pass alone, the annotation pass alone and the union. The single-pass numbers come from the same run, so there are no extra API calls. It also reports per-feature recall, per-drawing misses and false positives, and title-block accuracy. Results go to `data/vlm_eval_results.json` and `data/vlm_eval_report.md`.
 

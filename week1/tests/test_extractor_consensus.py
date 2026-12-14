@@ -199,3 +199,17 @@ def test_unreadable_upload_fails_cleanly(monkeypatch):
     assert res["success"] is False
     assert "Could not read" in res["error"]
     assert fake.calls == []                     # never sent to the API
+
+
+def test_daily_limit_fails_fast_and_skips_remaining_passes(monkeypatch):
+    daily = Exception("Error code: 429 - Rate limit reached for model on tokens per day (TPD): "
+                      "Limit 200000, Used 199870, Requested 4347. Please try again in 30m21.744s.")
+    sleeps = []
+    fake = PassAwareClient(daily, {"features": ["Hole"], "confidence": "high", "notes": ""})
+    monkeypatch.setattr(ife, "client", fake)
+    monkeypatch.setattr(ife.time, "sleep", lambda s: sleeps.append(s))
+    res = ife.extract_features_from_image(IMG, "png", use_cache=False)
+    assert res["success"] is False and res["error_type"] == "daily_limit"
+    assert "DAILY" in res["error"] and "30m21.744s" in res["error"]
+    assert fake.calls == ["geometry"]           # no retries, annotation pass skipped
+    assert sleeps == []

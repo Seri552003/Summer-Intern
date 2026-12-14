@@ -79,11 +79,67 @@ def test_aggregate_shows_union_recall_gain():
     assert s["union"]["per_feature"]["Thread"] == {"found": 2, "total": 2}
 
 
-def test_failed_extraction_counts_as_finding_nothing():
-    labels = {"a.png": LABEL}
-    s = ev.aggregate([{"image": "a.png", "result": {"success": False, "error": "x"}}], labels)
-    assert s["union"]["recall"] == 0.0 and s["union"]["failed"] == 1
-    assert s["title_block"]["drawings"] == 0
+def test_failed_extraction_is_reported_not_scored():
+    labels = {"a.png": LABEL, "b.png": LABEL}
+    records = [{"image": "a.png", "result": _result(["Hole", "Thread"], ["Chamfer"])},
+               {"image": "b.png", "result": {"success": False, "error": "quota"}}]
+    s = ev.aggregate(records, labels)
+    assert s["incomplete"] == ["b.png"]
+    assert s["union"]["drawings"] == 1 and s["union"]["recall"] == 1.0
+    assert s["title_block"]["drawings"] == 1
+    report = ev.render_report(s, records, labels, "m")
+    assert "Partial run" in report and "b.png" in report
+
+
+def test_half_finished_drawing_is_not_scored():
+    # one pass hit the quota: a "union" of one pass would flatter / distort the comparison
+    res = _result(["Hole", "Thread", "Chamfer"], [])
+    res["per_pass"][1] = {"pass": "annotation", "success": False, "features": [],
+                          "error": "daily", "error_type": "daily_limit"}
+    s = ev.aggregate([{"image": "a.png", "result": res}], {"a.png": LABEL})
+    assert s["incomplete"] == ["a.png"] and s["union"]["drawings"] == 0
+    assert ev.hit_daily_limit(res)
+
+
+def test_run_stops_at_daily_limit_and_skips_finished(labels):
+    names = sorted(labels)[:4]
+    calls = []
+
+    def fake_extract(data, fmt):
+        calls.append(1)
+        if len(calls) == 2:
+            return {"success": False, "error": "Groq DAILY token limit reached",
+                    "error_type": "daily_limit", "per_pass": []}
+        return _result(["Hole"], ["Chamfer"])
+    logs = []
+    sub = {n: labels[n] for n in names}
+    records = ev.run_evaluation(os.path.join(ROOT, "sample_drawings"), sub, fake_extract,
+                                delay_s=0, log=logs.append, skip=[names[0]])
+    assert len(calls) == 2                      # names[0] skipped, stopped after names[2]
+    assert [r["image"] for r in records] == [names[1]]
+    assert any("--resume" in m for m in logs)
+
+
+def test_resume_keeps_finished_and_runs_the_rest(labels, tmp_path, monkeypatch):
+    ife = pytest.importorskip("image_feature_extractor")
+    names = sorted(labels)
+    out, rep = tmp_path / "res.json", tmp_path / "rep.md"
+    done = [{"image": n, "result": _result(labels[n]["features"], labels[n]["features"],
+                                             labels[n]["material"], labels[n]["tolerance"])} for n in names[:17]]
+    failed = [{"image": n, "result": {"success": False, "error": "tokens per day"}} for n in names[17:]]
+    out.write_text(json.dumps({"model": ife.VISION_MODEL, "prompt_version": ife.PROMPT_VERSION,
+                               "records": done + failed}))
+    ran = []
+
+    def fake(data, fmt, use_cache=True):
+        ran.append(1)
+        return _result(["Hole"], ["Hole"])
+    monkeypatch.setattr(ife, "client", object())
+    monkeypatch.setattr(ife, "extract_features_from_image", fake)
+    ev.main(["--resume", "--delay", "0", "--out", str(out), "--report", str(rep), "--labels", LABELS_PATH])
+    assert len(ran) == 2                        # only the 2 unfinished drawings
+    saved = json.loads(out.read_text())
+    assert len(saved["records"]) == 19 and saved["summary"]["union"]["drawings"] == 19
 
 
 # ── runner + report (fake extractor, real drawings) ────

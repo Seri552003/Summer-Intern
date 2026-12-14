@@ -121,6 +121,22 @@ def _is_rate_limit(err) -> bool:
     text = str(err).lower()
     return "429" in text or "rate_limit" in text or "rate limit" in text
 
+
+def _is_daily_limit(err) -> bool:
+    """Free tier ka DAILY quota (tokens/requests per day) -- retry karne se
+    kuch nahi hoga, isliye turant fail karna chahiye."""
+    text = str(err).lower()
+    return "per day" in text or "(tpd)" in text or "(rpd)" in text
+
+
+def _retry_after(err) -> str:
+    m = re.search(r"try again in ([0-9hms.]+)", str(err))
+    return m.group(1) if m else None
+
+
+class DailyLimitError(RuntimeError):
+    """Groq daily quota exhausted -- no point retrying today."""
+
 # Har feature drawing mein kaisa dikhta hai -- model ko sirf naam dene se wo
 # Boss/Fillet/Counterbore/Step jaise features ka matlab guess karta tha.
 FEATURE_GUIDE = {
@@ -473,6 +489,12 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
             except Exception as e:
                 if not _is_rate_limit(e):
                     raise
+                if _is_daily_limit(e):
+                    wait = _retry_after(e)
+                    raise DailyLimitError(
+                        "Groq DAILY token limit reached (free tier). "
+                        + (f"Try again in {wait}" if wait else "Try again later")
+                        + ", or upgrade the Groq tier.") from e
                 if n == len(attempts) - 1:
                     raise RuntimeError(
                         "Groq rate limit reached (free-tier tokens per minute). "
@@ -513,10 +535,13 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
             "raw_response": raw,
         }
     except Exception as e:
+        kind = ("daily_limit" if isinstance(e, DailyLimitError)
+                else "rate_limit" if _is_rate_limit(e) else "api_error")
         return {
             "success": False, "features": [], "rejected_features": [],
             "confidence": None, "notes": "",
             "error": f"Vision API error: {str(e)}",
+            "error_type": kind,
         }
 
 
@@ -714,15 +739,25 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
         with ThreadPoolExecutor(max_workers=len(pass_names)) as pool:
             samples = list(pool.map(run, pass_names))
     else:
-        samples = [run(p) for p in pass_names]
+        samples = []
+        for p in pass_names:
+            s = run(p)
+            samples.append(s)
+            if s.get("error_type") == "daily_limit":
+                # baaki passes bhi isi limit pe fail honge -- quota waste mat karo
+                skipped = {**s, "error": "Skipped: daily limit already reached"}
+                samples += [dict(skipped) for _ in pass_names[len(samples):]]
+                break
 
     image_info = {k: v for k, v in prepared.items() if k != "bytes"}
     per_pass = [{"pass": n, "success": s["success"], "features": s["features"],
-                 "error": s.get("error")} for n, s in zip(pass_names, samples)]
+                 "error": s.get("error"), "error_type": s.get("error_type")}
+                for n, s in zip(pass_names, samples)]
 
     if not any(s["success"] for s in samples):
         return _failure(samples[0].get("error", "All extraction passes failed."),
-                        per_pass=per_pass, image_info=image_info)
+                        per_pass=per_pass, image_info=image_info,
+                        error_type=samples[0].get("error_type"))
 
     merged = merge_passes(samples, pass_names)
     merged["warnings"] = prepared["warnings"] + merged["warnings"]

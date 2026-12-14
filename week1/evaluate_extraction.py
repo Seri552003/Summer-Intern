@@ -20,6 +20,10 @@
 #   cd week1 && python evaluate_extraction.py     # writes data/vlm_eval_*.json/.md
 #   python evaluate_extraction.py --limit 5 --delay 30
 #   python evaluate_extraction.py --rescore       # re-score saved predictions, no API
+#   python evaluate_extraction.py --resume        # keep finished drawings, run the rest
+#
+# Groq free tier has a DAILY token quota (~20 drawings). When it is hit the run
+# stops, saves what it has, and `--resume` (later / next day) finishes the rest.
 
 import os
 import sys
@@ -87,17 +91,22 @@ def predictions_for_mode(result: dict, mode: str):
 
 
 def aggregate(records: list, labels: dict) -> dict:
-    """records = [{"image": fname, "result": extractor_result}, ...]"""
-    summary = {}
+    """records = [{"image": fname, "result": extractor_result}, ...]
+
+    Sirf woh drawings score hoti hain jinke SAARE passes successful the --
+    API error / quota ki wajah se fail hui drawing model ki galti nahi hai,
+    isliye use "missed" ginna accuracy ko galat tareeke se gira deta. Aisi
+    drawings "incomplete" me alag se report hoti hain. Saare modes same
+    drawings pe compare hote hain (fair comparison)."""
+    complete = [r for r in records if is_complete_record(r)]
+    incomplete = sorted(r["image"] for r in records if not is_complete_record(r))
+    summary = {"incomplete": incomplete}
     for mode in MODES:
-        tp = fp = fn = exact = scored = failed = 0
+        tp = fp = fn = exact = scored = 0
         per_feature = {}
-        for rec in records:
+        for rec in complete:
             label = labels[rec["image"]]
             pred = predictions_for_mode(rec["result"], mode)
-            if pred is None:
-                failed += 1
-                pred = []          # a failed pass finds nothing
             s = score_prediction(pred, label)
             tp, fp, fn = tp + s["tp"], fp + s["fp"], fn + s["fn"]
             exact += s["exact"]
@@ -111,14 +120,12 @@ def aggregate(records: list, labels: dict) -> dict:
                 per_feature[f]["false_positives"] = per_feature[f].get("false_positives", 0) + 1
         summary[mode] = {**_prf(tp, fp, fn), "tp": tp, "fp": fp, "fn": fn,
                          "exact_match_rate": round(exact / scored, 4) if scored else 0.0,
-                         "drawings": scored, "failed": failed,
+                         "drawings": scored,
                          "per_feature": dict(sorted(per_feature.items()))}
 
     mat_ok = tol_ok = n = 0
-    for rec in records:
+    for rec in complete:
         res = rec["result"]
-        if not res or not res.get("success"):
-            continue
         n += 1
         tb = res.get("title_block") or {}
         mat_ok += tb.get("material") == labels[rec["image"]]["material"]
@@ -132,8 +139,15 @@ def aggregate(records: list, labels: dict) -> dict:
 
 
 def render_report(summary: dict, records: list, labels: dict, model: str) -> str:
+    scored = summary["union"]["drawings"]
     lines = ["# VLM feature-extraction evaluation", "",
-             f"Model: `{model}` · drawings: {len(records)} (labelled, from `generate_test_drawings.py`)", "",
+             f"Model: `{model}` · drawings scored: {scored} of {len(labels)} "
+             "(labelled, from `generate_test_drawings.py`)", ""]
+    not_scored = sorted(set(labels) - {r["image"] for r in records} | set(summary["incomplete"]))
+    if not_scored:
+        lines += [f"**Partial run** — not scored yet (extraction failed or not run): "
+                  f"{', '.join(not_scored)}. Run `python evaluate_extraction.py --resume` to finish.", ""]
+    lines += [
              "| Mode | Precision | Recall | F1 | Exact match | TP | FP | FN |",
              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for mode in MODES:
@@ -149,10 +163,10 @@ def render_report(summary: dict, records: list, labels: dict, model: str) -> str
         lines.append(f"| {f} | {found} | {row.get('false_positives', 0)} |")
     lines += ["", "## Per drawing (union)", "", "| Drawing | Missed | False positives |", "| --- | --- | --- |"]
     for rec in records:
-        pred = predictions_for_mode(rec["result"], "union")
-        if pred is None:
-            lines.append(f"| {rec['image']} | (extraction failed) | |")
+        if not is_complete_record(rec):
+            lines.append(f"| {rec['image']} | (not scored — extraction failed) | |")
             continue
+        pred = predictions_for_mode(rec["result"], "union")
         s = score_prediction(pred, labels[rec["image"]])
         lines.append(f"| {rec['image']} | {', '.join(s['missed']) or '—'} | "
                      f"{', '.join(s['false_positives']) or '—'} |")
@@ -163,17 +177,43 @@ def render_report(summary: dict, records: list, labels: dict, model: str) -> str
 # RUNNING
 # ════════════════════════════════════════════════════
 
+def hit_daily_limit(result: dict) -> bool:
+    """Kya is result me koi pass Groq ke DAILY quota pe fail hua?"""
+    if not result:
+        return False
+    if result.get("error_type") == "daily_limit":
+        return True
+    return any(p.get("error_type") == "daily_limit" or "per day" in str(p.get("error", "")).lower()
+               for p in result.get("per_pass", []))
+
+
+def is_complete_record(rec: dict) -> bool:
+    """Resume ke liye: drawing tabhi 'done' hai jab HAR pass successful ho
+    (adha-adhura union accuracy ko bigaad dega)."""
+    res = rec.get("result") or {}
+    return bool(res.get("success")) and all(p.get("success") for p in res.get("per_pass", [])) \
+        and bool(res.get("per_pass"))
+
+
 def run_evaluation(images_dir: str, labels: dict, extract_fn, delay_s: float = 15.0,
-                   limit: int = None, log=print) -> list:
-    """Har labelled drawing pe extract_fn(image_bytes, format) chalao."""
+                   limit: int = None, log=print, skip=()) -> list:
+    """Har labelled drawing pe extract_fn(image_bytes, format) chalao.
+    skip = already-finished drawings. Daily quota hit hone pe ruk jaata hai
+    (us drawing ka adha result record nahi hota)."""
     records = []
     names = sorted(labels)[:limit] if limit else sorted(labels)
+    names = [n for n in names if n not in set(skip)]
     for i, fname in enumerate(names, start=1):
         with open(os.path.join(images_dir, fname), "rb") as f:
             data = f.read()
         t0 = time.time()
         result = extract_fn(data, os.path.splitext(fname)[1].lstrip(".") or "png")
         secs = round(time.time() - t0, 2)
+        if hit_daily_limit(result):
+            log(f"[{i}/{len(names)}] {fname:<45} {secs:>6}s  STOPPED: Groq daily token limit reached.")
+            log(f"Stopping here — {len(names) - i + 1} drawing(s) left. "
+                "Run again later with --resume to finish them.")
+            break
         status = "ok" if result.get("success") else f"FAILED: {result.get('error')}"
         log(f"[{i}/{len(names)}] {fname:<45} {secs:>6}s  {status}")
         records.append({"image": fname, "seconds": secs, "result": result})
@@ -196,6 +236,8 @@ def main(argv=None):
     ap.add_argument("--delay", type=float, default=15.0, help="seconds between drawings (rate limits)")
     ap.add_argument("--limit", type=int, default=None, help="only the first N drawings")
     ap.add_argument("--rescore", action="store_true", help="re-score saved predictions, no API calls")
+    ap.add_argument("--resume", action="store_true",
+                    help="keep fully finished drawings from --out and only run the rest")
     args = ap.parse_args(argv)
 
     if not os.path.exists(args.labels):
@@ -212,10 +254,20 @@ def main(argv=None):
     else:
         if ife.client is None:
             sys.exit("GROQ_API_KEY is not set — the evaluation calls the real vision model.")
-        records = run_evaluation(args.images, labels,
-                                 lambda b, fmt: ife.extract_features_from_image(b, fmt, use_cache=False),
-                                 delay_s=args.delay, limit=args.limit)
-        records = [{**r, "result": _strip(r["result"])} for r in records]
+        kept = []
+        if args.resume and os.path.exists(args.out):
+            with open(args.out) as f:
+                old = json.load(f)
+            if old.get("prompt_version") == ife.PROMPT_VERSION and old.get("model") == ife.VISION_MODEL:
+                kept = [r for r in old.get("records", []) if is_complete_record(r) and r["image"] in labels]
+                print(f"Resuming: {len(kept)} drawing(s) already done, running the rest.")
+            else:
+                print("Saved results are from a different prompt/model — starting fresh.")
+        new = run_evaluation(args.images, labels,
+                             lambda b, fmt: ife.extract_features_from_image(b, fmt, use_cache=False),
+                             delay_s=args.delay, limit=args.limit, skip=[r["image"] for r in kept])
+        records = sorted(kept + [{**r, "result": _strip(r["result"])} for r in new],
+                         key=lambda r: r["image"])
 
     summary = aggregate(records, labels)
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
