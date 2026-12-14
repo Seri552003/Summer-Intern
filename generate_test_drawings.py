@@ -19,6 +19,16 @@ Output:
         equivalent  -- alternative names that count as finding a feature
                        (e.g. Internal_Thread for an internal M-thread)
         material, tolerance -- what the title block says
+        counts      -- number of physical instances of each countable feature
+                       (Hole, Counterbore, Countersink, Slot, Pocket, Keyway, Boss)
+        instances   -- for each countable feature, one entry per physical
+                       instance: {"id", "boxes"}; "boxes" holds one
+                       [x_min, y_min, x_max, y_max] pixel box per view the
+                       instance appears in (origin top-left of the PNG)
+        image_size  -- [width, height] of the PNG in pixels
+
+Boxes are recorded in mm while drawing (mark / mark_circle) and converted to
+PNG pixels with the axes transform, so they are exact by construction.
 
 Run:  python generate_test_drawings.py
 """
@@ -31,12 +41,29 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR = os.path.join(ROOT, "sample_drawings")
 LABELS_FILE = os.path.join(OUTPUT_DIR, "labels.json")
 
 LW, THIN = 1.4, 0.6
+
+# Discrete features that can be counted and located (the analogue of doors and
+# fixtures on a floor plan). Every other feature is scored for presence only.
+COUNTED_FEATURES = ["Hole", "Counterbore", "Countersink", "Slot", "Pocket", "Keyway", "Boss"]
+
+_GT = []   # (feature, instance id, (x0, y0, x1, y1) in mm) for the drawing being drawn
+
+
+def mark(feature, inst, x0, y0, x1, y1):
+    """Record one view of one physical feature instance (sheet mm)."""
+    assert feature in COUNTED_FEATURES, feature
+    _GT.append((feature, inst, (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))))
+
+
+def mark_circle(feature, inst, cx, cy, r):
+    mark(feature, inst, cx - r, cy - r, cx + r, cy + r)
 
 
 # ════════════════════════════════════════════════════
@@ -263,6 +290,8 @@ def keyed_shaft(ax):
     keyway_end(ax, 235, cy, 20, 10, 5)
     center_cross(ax, 235, cy, 20)
     view_label(ax, 235, 90, "SECTION A-A")
+    mark("Keyway", "k1", 80, cy - 5, 120, cy + 5)
+    mark("Keyway", "k1", 230, cy + math.sqrt(20 ** 2 - 5 ** 2) - 5, 240, cy + math.sqrt(20 ** 2 - 5 ** 2))
 
 
 def flanged_bushing(ax):
@@ -283,6 +312,10 @@ def flanged_bushing(ax):
     circle(ax, 225, cy, 10)
     center_cross(ax, 225, cy, 35)
     view_label(ax, 225, 75, "END VIEW")
+    mark("Hole", "h1", 40, cy - 10, 110, cy + 10)
+    mark_circle("Hole", "h1", 225, cy, 10)
+    mark("Counterbore", "cb1", 40, cy - 15, 50, cy + 15)
+    mark_circle("Counterbore", "cb1", 225, cy, 15)
 
 
 def threaded_shaft_relief(ax):
@@ -320,6 +353,10 @@ def gear_blank(ax):
     finish_symbol(ax, 240, cy + 52)
     centerline(ax, [208, 246], [cy, cy])
     view_label(ax, 227, 60, "SIDE VIEW")
+    mark_circle("Hole", "h1", cx, cy, 12)
+    mark("Hole", "h1", 215, cy - 12, 239, cy + 12)
+    yb = cy + math.sqrt(12 ** 2 - 4 ** 2)
+    mark("Keyway", "k1", cx - 4, yb, cx + 4, yb + 3.5)
 
 
 def vbelt_pulley(ax):
@@ -347,6 +384,10 @@ def vbelt_pulley(ax):
     center_cross(ax, cx, cy, 50)
     note(ax, 160, 185, "KEYWAY 8 x 3.3", target=(cx, cy + 15))
     view_label(ax, cx, 60, "END VIEW")
+    mark("Hole", "h1", x0, cy - 12.5, x0 + w, cy + 12.5)
+    mark_circle("Hole", "h1", cx, cy, 12.5)
+    yb = cy + math.sqrt(12.5 ** 2 - 4 ** 2)
+    mark("Keyway", "k1", cx - 4, yb, cx + 4, yb + 3.3)
 
 
 def flange_plate(ax):
@@ -372,6 +413,12 @@ def flange_plate(ax):
     ax.add_patch(patches.Rectangle((x0, 42), w, 12, fill=False, lw=LW))
     finish_symbol(ax, x0 + 50, 54)
     view_label(ax, x0 + w / 2, 33, "FRONT VIEW  (THK 12, FACE BOTH SIDES)")
+    for i, (hx, hy) in enumerate(holes):
+        mark_circle("Hole", f"h{i + 1}", hx, hy, 5)
+    for i in (0, 1):
+        mark_circle("Counterbore", f"cb{i + 1}", *holes[i], 9)
+    for i in (2, 3):
+        mark_circle("Countersink", f"cs{i - 1}", *holes[i], 8)
 
 
 def mounting_bracket(ax):
@@ -392,6 +439,9 @@ def mounting_bracket(ax):
     ax.add_patch(patches.Rectangle((x0, 40), w, 10, fill=False, lw=LW))
     finish_symbol(ax, x0 + 60, 50)
     view_label(ax, x0 + w / 2, 31, "FRONT VIEW")
+    mark("Slot", "s1", sx, sy, sx + sl, sy + sw)
+    for i, hx in enumerate((x0 + 25, x0 + w - 25), start=1):
+        mark_circle("Hole", f"h{i}", hx, y0 + 22, 5)
 
 
 def tapered_sleeve(ax):
@@ -408,6 +458,8 @@ def tapered_sleeve(ax):
     circle(ax, 230, cy, 12.5)
     center_cross(ax, 230, cy, 30)
     view_label(ax, 230, 82, "END VIEW")
+    mark("Hole", "h1", 40, cy - 12.5, 150, cy + 12.5)
+    mark_circle("Hole", "h1", 230, cy, 12.5)
 
 
 def knurled_handle(ax):
@@ -443,6 +495,12 @@ def pocketed_housing(ax):
     ax.add_patch(patches.Rectangle((x0, 38), w, 25, fill=False, lw=LW))
     hidden(ax, [x0 + 35, x0 + 35, x0 + 105, x0 + 105], [63, 48, 48, 63])
     view_label(ax, x0 + w / 2, 28, "FRONT VIEW")
+    mark("Pocket", "p1", x0 + 35, y0 + 25, x0 + 105, y0 + 70)
+    mark("Pocket", "p1", x0 + 35, 48, x0 + 105, 63)
+    corners = ((x0 + 15, y0 + 15), (x0 + w - 15, y0 + 15), (x0 + 15, y0 + h - 15), (x0 + w - 15, y0 + h - 15))
+    for i, (hx, hy) in enumerate(corners, start=1):
+        mark_circle("Hole", f"h{i}", hx, hy, 4)
+        mark_circle("Counterbore", f"cb{i}", hx, hy, 7)
 
 
 def splined_shaft(ax):
@@ -481,6 +539,10 @@ def cam_disc(ax):
     bore_hidden(ax, 225, 243, cy, 20)
     centerline(ax, [218, 250], [cy, cy])
     view_label(ax, 234, 60, "SIDE VIEW")
+    mark_circle("Hole", "h1", cx, cy, 10)
+    mark("Hole", "h1", 225, cy - 10, 243, cy + 10)
+    yb = cy + math.sqrt(10 ** 2 - 3 ** 2)
+    mark("Keyway", "k1", cx - 3, yb, cx + 3, yb + 2.8)
 
 
 def engraved_plate(ax):
@@ -498,6 +560,9 @@ def engraved_plate(ax):
     ax.add_patch(patches.Rectangle((x0, 42), w, 6, fill=False, lw=LW))
     finish_symbol(ax, x0 + 50, 48, "Ra 0.8")
     view_label(ax, x0 + w / 2, 32, "FRONT VIEW  (THK 6)")
+    corners = ((x0 + 12, y0 + 12), (x0 + w - 12, y0 + 12), (x0 + 12, y0 + h - 12), (x0 + w - 12, y0 + h - 12))
+    for i, (hx, hy) in enumerate(corners, start=1):
+        mark_circle("Hole", f"h{i}", hx, hy, 3.5)
 
 
 def dowel_pin(ax):
@@ -549,6 +614,8 @@ def internal_thread_bushing(ax):
     ax.add_patch(patches.Arc((230, cy), 20, 20, theta1=0, theta2=270, lw=THIN))
     center_cross(ax, 230, cy, 25)
     view_label(ax, 230, 85, "END VIEW")
+    mark("Hole", "h1", 50, cy - 10, 130, cy + 10)
+    mark_circle("Hole", "h1", 230, cy, 10)
 
 
 def boss_spotface(ax):
@@ -568,6 +635,11 @@ def boss_spotface(ax):
     hidden(ax, [cx + 8, cx + 8], [40, 75])
     hidden(ax, [cx - 15, cx - 15, cx + 15, cx + 15], [75, 72, 72, 75])
     view_label(ax, cx, 30, "FRONT VIEW")
+    mark_circle("Boss", "b1", cx, cy, 25)
+    mark("Boss", "b1", cx - 25, 55, cx + 25, 75)
+    mark_circle("Hole", "h1", cx, cy, 8)
+    mark("Hole", "h1", cx - 8, 40, cx + 8, 75)
+    mark_circle("Counterbore", "cb1", cx, cy, 15)
 
 
 def housing_cover(ax):
@@ -593,6 +665,11 @@ def housing_cover(ax):
     center_cross(ax, cx, cy, 55)
     note(ax, 160, 190, "6x Ø8 THRU EQ SP ON PCD 84", target=(cx + 42, cy + 4))
     view_label(ax, cx, 55, "END VIEW")
+    for i in range(6):
+        a = math.radians(60 * i)
+        mark_circle("Hole", f"h{i + 1}", cx + 42 * math.cos(a), cy + 42 * math.sin(a), 4)
+    mark_circle("Hole", "h7", cx, cy, 15)                 # central Ø30 THRU
+    mark("Hole", "h7", x0, cy - 15, x0 + t, cy + 15)
 
 
 # ════════════════════════════════════════════════════
@@ -654,15 +731,39 @@ def slug(name: str) -> str:
     return "".join(c if c.isalnum() else "_" for c in name.lower()).strip("_").replace("__", "_")
 
 
+def _instances_in_pixels(fig, ax, dpi, img_h) -> dict:
+    """Convert the recorded mm boxes to pixel boxes of the saved PNG
+    (origin top-left), grouped by feature and physical instance."""
+    fig.canvas.draw()                      # fixes the axes position (equal aspect)
+    scale = dpi / fig.dpi                  # display units -> saved-image pixels
+    out = {}
+    for feature, inst, (x0, y0, x1, y1) in _GT:
+        (dx0, dy0), (dx1, dy1) = ax.transData.transform([(x0, y0), (x1, y1)])
+        box = [round(dx0 * scale, 1), round(img_h - dy1 * scale, 1),
+               round(dx1 * scale, 1), round(img_h - dy0 * scale, 1)]
+        entries = out.setdefault(feature, [])
+        entry = next((e for e in entries if e["id"] == inst), None)
+        if entry is None:
+            entry = {"id": inst, "boxes": []}
+            entries.append(entry)
+        entry["boxes"].append(box)
+    return {f: out[f] for f in COUNTED_FEATURES if f in out}
+
+
 def generate_all(output_dir: str = OUTPUT_DIR, dpi: int = 150) -> dict:
     os.makedirs(output_dir, exist_ok=True)
     labels = {}
     for i, (name, draw, features, extra, material, tolerance) in enumerate(DRAWINGS, start=1):
+        _GT.clear()
         fig, ax = new_sheet()
         draw(ax)
         title_block(ax, name, material, tolerance, f"LC-{i:03d}")
         fname = f"{slug(name)}.png"
-        fig.savefig(os.path.join(output_dir, fname), dpi=dpi, facecolor="white")
+        path = os.path.join(output_dir, fname)
+        fig.savefig(path, dpi=dpi, facecolor="white")
+        with Image.open(path) as im:
+            img_w, img_h = im.size
+        instances = _instances_in_pixels(fig, ax, dpi, img_h)
         plt.close(fig)
         labels[fname] = {
             "archetype": name,
@@ -671,6 +772,9 @@ def generate_all(output_dir: str = OUTPUT_DIR, dpi: int = 150) -> dict:
             "equivalent": extra.get("equivalent", {}),
             "material": material,
             "tolerance": tolerance,
+            "counts": {f: len(v) for f, v in instances.items()},
+            "instances": instances,
+            "image_size": [img_w, img_h],
         }
     with open(os.path.join(output_dir, "labels.json"), "w") as f:
         json.dump(labels, f, indent=2)

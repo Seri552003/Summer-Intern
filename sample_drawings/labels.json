@@ -13,7 +13,13 @@
     ],
     "equivalent": {},
     "material": "Steel",
-    "tolerance": "0.05mm"
+    "tolerance": "0.05mm",
+    "counts": {},
+    "instances": {},
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "keyed_shaft.png": {
     "archetype": "Keyed Shaft",
@@ -29,7 +35,35 @@
     ],
     "equivalent": {},
     "material": "Steel",
-    "tolerance": "0.02mm"
+    "tolerance": "0.02mm",
+    "counts": {
+      "Keyway": 1
+    },
+    "instances": {
+      "Keyway": [
+        {
+          "id": "k1",
+          "boxes": [
+            [
+              587.1,
+              535.0,
+              769.0,
+              580.5
+            ],
+            [
+              1269.4,
+              469.6,
+              1314.9,
+              492.4
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "flanged_bushing.png": {
     "archetype": "Flanged Bushing",
@@ -51,7 +85,55 @@
       ]
     },
     "material": "Brass",
-    "tolerance": "0.05mm"
+    "tolerance": "0.05mm",
+    "counts": {
+      "Hole": 1,
+      "Counterbore": 1
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              405.2,
+              512.2,
+              723.6,
+              603.2
+            ],
+            [
+              1201.1,
+              512.2,
+              1292.1,
+              603.2
+            ]
+          ]
+        }
+      ],
+      "Counterbore": [
+        {
+          "id": "cb1",
+          "boxes": [
+            [
+              405.2,
+              489.5,
+              450.6,
+              626.0
+            ],
+            [
+              1178.4,
+              489.5,
+              1314.9,
+              626.0
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "threaded_shaft_with_relief_groove.png": {
     "archetype": "Threaded Shaft with Relief Groove",
@@ -69,7 +151,13 @@
     ],
     "equivalent": {},
     "material": "Titanium",
-    "tolerance": "0.02mm"
+    "tolerance": "0.02mm",
+    "counts": {},
+    "instances": {},
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "gear_blank.png": {
     "archetype": "Gear Blank",
@@ -91,7 +179,49 @@
       ]
     },
     "material": "Steel",
-    "tolerance": "0.01mm"
+    "tolerance": "0.01mm",
+    "counts": {
+      "Hole": 1,
+      "Keyway": 1
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              555.3,
+              503.1,
+              664.4,
+              612.3
+            ],
+            [
+              1201.1,
+              503.1,
+              1310.3,
+              612.3
+            ]
+          ]
+        }
+      ],
+      "Keyway": [
+        {
+          "id": "k1",
+          "boxes": [
+            [
+              591.6,
+              490.3,
+              628.0,
+              506.3
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "v_belt_pulley.png": {
     "archetype": "V-Belt Pulley",
@@ -114,7 +244,49 @@
       ]
     },
     "material": "Cast Iron",
-    "tolerance": "0.05mm"
+    "tolerance": "0.05mm",
+    "counts": {
+      "Hole": 1,
+      "Keyway": 1
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              450.6,
+              500.9,
+              632.6,
+              614.6
+            ],
+            [
+              1167.0,
+              500.9,
+              1280.7,
+              614.6
+            ]
+          ]
+        }
+      ],
+      "Keyway": [
+        {
+          "id": "k1",
+          "boxes": [
+            [
+              1205.7,
+              488.8,
+              1242.1,
+              503.9
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "flange_plate.png": {
     "archetype": "Flange Plate",
@@ -128,7 +300,112 @@
     "acceptable": [],
     "equivalent": {},
     "material": "Steel",
-    "tolerance": "0.1mm"
+    "tolerance": "0.1mm",
+    "counts": {
+      "Hole": 4,
+      "Counterbore": 2,
+      "Countersink": 2
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              473.4,
+              626.0,
+              518.9,
+              671.4
+            ]
+          ]
+        },
+        {
+          "id": "h2",
+          "boxes": [
+            [
+              882.7,
+              626.0,
+              928.2,
+              671.4
+            ]
+          ]
+        },
+        {
+          "id": "h3",
+          "boxes": [
+            [
+              473.4,
+              353.0,
+              518.9,
+              398.5
+            ]
+          ]
+        },
+        {
+          "id": "h4",
+          "boxes": [
+            [
+              882.7,
+              353.0,
+              928.2,
+              398.5
+            ]
+          ]
+        }
+      ],
+      "Counterbore": [
+        {
+          "id": "cb1",
+          "boxes": [
+            [
+              455.2,
+              607.8,
+              537.1,
+              689.6
+            ]
+          ]
+        },
+        {
+          "id": "cb2",
+          "boxes": [
+            [
+              864.6,
+              607.8,
+              946.4,
+              689.6
+            ]
+          ]
+        }
+      ],
+      "Countersink": [
+        {
+          "id": "cs1",
+          "boxes": [
+            [
+              459.7,
+              339.4,
+              532.5,
+              412.2
+            ]
+          ]
+        },
+        {
+          "id": "cs2",
+          "boxes": [
+            [
+              869.1,
+              339.4,
+              941.9,
+              412.2
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "mounting_bracket.png": {
     "archetype": "Mounting Bracket",
@@ -141,7 +418,54 @@
     "acceptable": [],
     "equivalent": {},
     "material": "Aluminum",
-    "tolerance": "0.1mm"
+    "tolerance": "0.1mm",
+    "counts": {
+      "Hole": 2,
+      "Slot": 1
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              496.1,
+              594.1,
+              541.6,
+              639.6
+            ]
+          ]
+        },
+        {
+          "id": "h2",
+          "boxes": [
+            [
+              951.0,
+              594.1,
+              996.5,
+              639.6
+            ]
+          ]
+        }
+      ],
+      "Slot": [
+        {
+          "id": "s1",
+          "boxes": [
+            [
+              541.6,
+              412.2,
+              814.5,
+              466.8
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "tapered_sleeve.png": {
     "archetype": "Tapered Sleeve",
@@ -161,7 +485,35 @@
       ]
     },
     "material": "Brass",
-    "tolerance": "0.05mm"
+    "tolerance": "0.05mm",
+    "counts": {
+      "Hole": 1
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              405.2,
+              500.9,
+              905.5,
+              614.6
+            ],
+            [
+              1212.5,
+              500.9,
+              1326.2,
+              614.6
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "knurled_grip_handle.png": {
     "archetype": "Knurled Grip Handle",
@@ -177,7 +529,13 @@
     ],
     "equivalent": {},
     "material": "Aluminum",
-    "tolerance": "0.1mm"
+    "tolerance": "0.1mm",
+    "counts": {},
+    "instances": {},
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "pocketed_housing.png": {
     "archetype": "Pocketed Housing",
@@ -193,7 +551,129 @@
     ],
     "equivalent": {},
     "material": "Aluminum",
-    "tolerance": "0.05mm"
+    "tolerance": "0.05mm",
+    "counts": {
+      "Hole": 4,
+      "Counterbore": 4,
+      "Pocket": 1
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              455.2,
+              630.5,
+              491.6,
+              666.9
+            ]
+          ]
+        },
+        {
+          "id": "h2",
+          "boxes": [
+            [
+              955.5,
+              630.5,
+              991.9,
+              666.9
+            ]
+          ]
+        },
+        {
+          "id": "h3",
+          "boxes": [
+            [
+              455.2,
+              334.8,
+              491.6,
+              371.2
+            ]
+          ]
+        },
+        {
+          "id": "h4",
+          "boxes": [
+            [
+              955.5,
+              334.8,
+              991.9,
+              371.2
+            ]
+          ]
+        }
+      ],
+      "Counterbore": [
+        {
+          "id": "cb1",
+          "boxes": [
+            [
+              441.5,
+              616.9,
+              505.2,
+              680.5
+            ]
+          ]
+        },
+        {
+          "id": "cb2",
+          "boxes": [
+            [
+              941.9,
+              616.9,
+              1005.6,
+              680.5
+            ]
+          ]
+        },
+        {
+          "id": "cb3",
+          "boxes": [
+            [
+              441.5,
+              321.2,
+              505.2,
+              384.9
+            ]
+          ]
+        },
+        {
+          "id": "cb4",
+          "boxes": [
+            [
+              941.9,
+              321.2,
+              1005.6,
+              384.9
+            ]
+          ]
+        }
+      ],
+      "Pocket": [
+        {
+          "id": "p1",
+          "boxes": [
+            [
+              564.4,
+              398.5,
+              882.7,
+              603.2
+            ],
+            [
+              564.4,
+              817.0,
+              882.7,
+              885.2
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "splined_shaft.png": {
     "archetype": "Splined Shaft",
@@ -209,7 +689,13 @@
     ],
     "equivalent": {},
     "material": "Steel",
-    "tolerance": "0.01mm"
+    "tolerance": "0.01mm",
+    "counts": {},
+    "instances": {},
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "cam_profile_disc.png": {
     "archetype": "Cam Profile Disc",
@@ -230,7 +716,49 @@
       ]
     },
     "material": "Steel",
-    "tolerance": "0.02mm"
+    "tolerance": "0.02mm",
+    "counts": {
+      "Hole": 1,
+      "Keyway": 1
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              587.1,
+              512.2,
+              678.1,
+              603.2
+            ],
+            [
+              1246.6,
+              512.2,
+              1328.5,
+              603.2
+            ]
+          ]
+        }
+      ],
+      "Keyway": [
+        {
+          "id": "k1",
+          "boxes": [
+            [
+              618.9,
+              501.6,
+              646.2,
+              514.3
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "engraved_id_plate.png": {
     "archetype": "Engraved ID Plate",
@@ -243,7 +771,62 @@
     "acceptable": [],
     "equivalent": {},
     "material": "Aluminum",
-    "tolerance": "0.5mm"
+    "tolerance": "0.5mm",
+    "counts": {
+      "Hole": 4
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              443.8,
+              646.4,
+              475.7,
+              678.3
+            ]
+          ]
+        },
+        {
+          "id": "h2",
+          "boxes": [
+            [
+              1016.9,
+              646.4,
+              1048.8,
+              678.3
+            ]
+          ]
+        },
+        {
+          "id": "h3",
+          "boxes": [
+            [
+              443.8,
+              369.0,
+              475.7,
+              400.8
+            ]
+          ]
+        },
+        {
+          "id": "h4",
+          "boxes": [
+            [
+              1016.9,
+              369.0,
+              1048.8,
+              400.8
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "precision_dowel_pin.png": {
     "archetype": "Precision Dowel Pin",
@@ -256,7 +839,13 @@
     ],
     "equivalent": {},
     "material": "Steel",
-    "tolerance": "0.01mm"
+    "tolerance": "0.01mm",
+    "counts": {},
+    "instances": {},
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "stepped_shaft_with_retaining_groove.png": {
     "archetype": "Stepped Shaft with Retaining Groove",
@@ -272,7 +861,13 @@
     ],
     "equivalent": {},
     "material": "Steel",
-    "tolerance": "0.02mm"
+    "tolerance": "0.02mm",
+    "counts": {},
+    "instances": {},
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "internally_threaded_bushing.png": {
     "archetype": "Internally Threaded Bushing",
@@ -297,7 +892,35 @@
       ]
     },
     "material": "Brass",
-    "tolerance": "0.05mm"
+    "tolerance": "0.05mm",
+    "counts": {
+      "Hole": 1
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              450.6,
+              512.2,
+              814.5,
+              603.2
+            ],
+            [
+              1223.9,
+              512.2,
+              1314.9,
+              603.2
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "boss_with_spotface.png": {
     "archetype": "Boss with Spotface",
@@ -316,7 +939,69 @@
       ]
     },
     "material": "Aluminum",
-    "tolerance": "0.1mm"
+    "tolerance": "0.1mm",
+    "counts": {
+      "Hole": 1,
+      "Counterbore": 1,
+      "Boss": 1
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              687.2,
+              453.1,
+              759.9,
+              525.9
+            ],
+            [
+              687.2,
+              762.4,
+              759.9,
+              921.6
+            ]
+          ]
+        }
+      ],
+      "Counterbore": [
+        {
+          "id": "cb1",
+          "boxes": [
+            [
+              655.3,
+              421.3,
+              791.8,
+              557.7
+            ]
+          ]
+        }
+      ],
+      "Boss": [
+        {
+          "id": "b1",
+          "boxes": [
+            [
+              609.8,
+              375.8,
+              837.3,
+              603.2
+            ],
+            [
+              609.8,
+              762.4,
+              837.3,
+              853.4
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   },
   "sealed_housing_cover.png": {
     "archetype": "Sealed Housing Cover",
@@ -337,6 +1022,100 @@
       ]
     },
     "material": "Aluminum",
-    "tolerance": "0.05mm"
+    "tolerance": "0.05mm",
+    "counts": {
+      "Hole": 7
+    },
+    "instances": {
+      "Hole": [
+        {
+          "id": "h1",
+          "boxes": [
+            [
+              1374.0,
+              539.5,
+              1410.4,
+              575.9
+            ]
+          ]
+        },
+        {
+          "id": "h2",
+          "boxes": [
+            [
+              1278.5,
+              374.1,
+              1314.9,
+              410.5
+            ]
+          ]
+        },
+        {
+          "id": "h3",
+          "boxes": [
+            [
+              1087.4,
+              374.1,
+              1123.8,
+              410.5
+            ]
+          ]
+        },
+        {
+          "id": "h4",
+          "boxes": [
+            [
+              991.9,
+              539.5,
+              1028.3,
+              575.9
+            ]
+          ]
+        },
+        {
+          "id": "h5",
+          "boxes": [
+            [
+              1087.4,
+              705.0,
+              1123.8,
+              741.4
+            ]
+          ]
+        },
+        {
+          "id": "h6",
+          "boxes": [
+            [
+              1278.5,
+              705.0,
+              1314.9,
+              741.4
+            ]
+          ]
+        },
+        {
+          "id": "h7",
+          "boxes": [
+            [
+              1132.9,
+              489.5,
+              1269.4,
+              626.0
+            ],
+            [
+              496.1,
+              489.5,
+              609.8,
+              626.0
+            ]
+          ]
+        }
+      ]
+    },
+    "image_size": [
+      1753,
+      1240
+    ]
   }
 }
