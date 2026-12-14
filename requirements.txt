@@ -1,5 +1,6 @@
 streamlit
 groq
+anthropic>=2.20
 python-dotenv
 matplotlib
 numpy

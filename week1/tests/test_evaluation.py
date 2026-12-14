@@ -212,5 +212,11 @@ def test_label_vocabulary_is_valid(labels):
 def test_generator_reproduces_the_label_file(tmp_path, labels):
     gen = _load(os.path.join(ROOT, "generate_test_drawings.py"), "generate_test_drawings_for_test")
     new_labels = gen.generate_all(str(tmp_path), dpi=40)
-    assert new_labels == labels
+
+    # Pixel boxes and image size scale with dpi; everything else must match.
+    # (test_drawing_labels.py checks the pixel geometry at the real dpi.)
+    def no_pixels(labs):
+        return {f: {k: v for k, v in lab.items() if k not in ("instances", "image_size")}
+                for f, lab in labs.items()}
+    assert no_pixels(new_labels) == no_pixels(labels)
     assert len(list(tmp_path.glob("*.png"))) == 19

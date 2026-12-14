@@ -1,9 +1,15 @@
 # image_feature_extractor.py
 # Week 1 (extension) | LLM-CAPP Project
 #
-# 2D image (engineering drawing / CAD view / sketch photo / PDF) leke, Groq ke
-# vision-capable model (qwen/qwen3.8-27b) se manufacturing features, title-block
-# info (material, tolerance) aur main dimensions extract karta hai.
+# 2D image (engineering drawing / CAD view / sketch photo / PDF) leke, ek
+# vision-capable model se manufacturing features, title-block info (material,
+# tolerance), main dimensions, aur discrete features (holes, slots, pockets ...)
+# ke COUNTS + pixel BOXES extract karta hai.
+#
+# Providers (env VLM_PROVIDER):
+#   groq      (default) -- qwen/qwen3.8-27b, free tier
+#   anthropic           -- Claude (ANTHROPIC_VISION_MODEL, default claude-opus-5-5),
+#                          paid per token; ANTHROPIC_API_KEY ya `ant auth login`
 #
 # Pipeline:
 #   1. prepare_image()   -- PDF ka pehla page render, EXIF rotation fix,
@@ -17,7 +23,10 @@
 #      confidence (model ki apni "high/low" pe bharosa nahi).
 #   4. Title block (material, tolerance) + dimensions normalize hote hain taaki
 #      dashboard unhe pre-fill kar sake -- user phir bhi confirm/edit karta hai.
-#   5. Same image dobara extract karne pe cache se result (quota bachta hai,
+#   5. Countable features (Hole, Counterbore, Countersink, Slot, Pocket,
+#      Keyway, Boss): har physical instance ka ek box; passes ke boxes overlap
+#      se match karke merge hote hain (counts = merged instances).
+#   6. Same image dobara extract karne pe cache se result (quota bachta hai,
 #      result stable rehta hai).
 #
 # Design principle (llm_planner.py se consistent): "AI is verified, not
@@ -30,6 +39,7 @@ import json
 import base64
 import hashlib
 import copy
+import math
 import re
 import time
 from collections import OrderedDict
@@ -65,9 +75,33 @@ VISION_MODEL = "qwen/qwen3.8-27b"   # same model family as llm_planner.py,
 # reasoning tokens count against max_completion_tokens; response_format forces
 # valid JSON. See https://console.groq.com/docs/reasoning for details.
 
+# ── Provider ─────────────────────────────────────────
+# "groq" (default, free tier) or "anthropic" (Claude, billed per token).
+PROVIDERS = ("groq", "anthropic")
+VLM_PROVIDER = os.getenv("VLM_PROVIDER", "groq").strip().lower()
+
+# Claude settings. Effort "low" keeps a full 19-drawing evaluation (2 passes)
+# around $1-2 on Opus; set ANTHROPIC_EFFORT=medium for more thinking per pass.
+ANTHROPIC_VISION_MODEL = os.getenv("ANTHROPIC_VISION_MODEL", "claude-opus-5-5")
+ANTHROPIC_EFFORT = os.getenv("ANTHROPIC_EFFORT", "low")
+ANTHROPIC_MAX_TOKENS = 16000
+anthropic_client = None     # created on first use (_get_anthropic_client)
+
+# Claude downsizes images above its limits (long edge, and visual tokens: one
+# per 28x28 px patch). We resize to that size ourselves before sending, so the
+# pixel coordinates the model returns refer to exactly the image it saw.
+CLAUDE_IMAGE_LIMITS = {"high_res": (2576, 4784), "standard": (1568, 1568)}
+
 # Bumped whenever the prompt / output schema changes, so cached results from an
 # older prompt are never reused.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
+
+# Discrete features that are counted and located (one box per physical
+# instance), like doors and fixtures on a floor plan. Same list as the ground
+# truth in generate_test_drawings.py.
+COUNTED_FEATURES = ["Hole", "Counterbore", "Countersink", "Slot", "Pocket", "Keyway", "Boss"]
+INSTANCE_ALIASES = {"Spotface": "Counterbore", "Reamed_Hole": "Hole", "Internal_Thread": "Hole"}
+MAX_INSTANCES = 100         # per pass; anything beyond is noise
 
 # ── Image preparation limits ─────────────────────────
 MAX_INPUT_MB = 50          # upload sanity cap (before preparation)
@@ -97,7 +131,7 @@ MAX_COMPLETION_TOKENS = 4000   # thinking ke liye extra jagah (JSON chhota hi ho
 # requested max_completion_tokens plus hidden reasoning tokens. On a 429 we
 # retry with this smaller budget (reasoning off), and once more after a pause.
 LOW_QUOTA_REASONING = "none"
-LOW_QUOTA_MAX_TOKENS = 600
+LOW_QUOTA_MAX_TOKENS = 900     # room for the instance boxes
 RATE_LIMIT_PAUSE_S = 20
 
 CACHE_SIZE = 32
@@ -135,7 +169,8 @@ def _retry_after(err) -> str:
 
 
 class DailyLimitError(RuntimeError):
-    """Groq daily quota exhausted -- no point retrying today."""
+    """Quota / account problem that retrying now will not fix: Groq daily
+    quota exhausted, Claude credit balance too low, missing credentials."""
 
 # Har feature drawing mein kaisa dikhta hai -- model ko sirf naam dene se wo
 # Boss/Fillet/Counterbore/Step jaise features ka matlab guess karta tha.
@@ -215,9 +250,22 @@ RULES:
    not shown. Never guess numbers that are not written in the drawing.
 7. If the image is unclear or low-resolution, still answer but set
    "confidence" to "low".
-8. Output ONLY a JSON object in exactly this format, nothing else:
+8. COUNT AND LOCATE the discrete features Hole, Counterbore, Countersink,
+   Slot, Pocket, Keyway and Boss: in "instances" give ONE entry per physical
+   feature (4 bolt holes -> 4 Hole entries) with a box tightly around it in
+   the view that shows its true shape (for a hole: its circle).
+   - Count physical features, not views: a hole drawn in two views is ONE
+     instance. Callouts like "4x" or "6x EQ SP" mean that many instances.
+   - Every round hole (drilled, reamed, tapped or a through bore) is a Hole.
+     A counterbored or countersunk hole is a Hole instance (box the hole)
+     AND a Counterbore or Countersink instance (box the outer circle).
+     A spotface counts as a Counterbore.
+   - Boxes are [x_min, y_min, x_max, y_max] in PIXELS of this image
+     ({image_size}), origin at the top-left corner, x to the right, y down.
+9. Output ONLY a JSON object in exactly this format, nothing else:
    {{"part_type": "rotational" or "prismatic",
      "features": [{{"name": "Hole", "evidence": "4x circles in top view"}}, ...],
+     "instances": [{{"name": "Hole", "box": [x_min, y_min, x_max, y_max]}}, ...],
      "title_block": {{"material": "Steel" or null, "tolerance": "0.02mm" or null}},
      "dimensions": {{"diameter_mm": number or null, "length_mm": number or null,
                     "width_mm": number or null, "depth_mm": number or null}},
@@ -415,7 +463,6 @@ def normalize_tolerance(text):
             value /= 1000.0
     if value <= 0 or value > 5:
         return None
-    import math
     options = [(o, float(o.replace("mm", ""))) for o in TOLERANCE_OPTIONS]
     return min(options, key=lambda o: abs(math.log(value) - math.log(o[1])))[0]
 
@@ -448,12 +495,113 @@ def _normalize_part_type(text):
 # 3. ONE PASS (one API call)
 # ═══════════════════════════════════════════════════
 
-def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, focus_text: str) -> dict:
-    """Ek single Groq API call karke parse + validate karta hai. Internal
-    helper -- extract_features_from_image() isse har pass ke liye call karke
-    union leta hai."""
-    prompt_text = VISION_SYSTEM_PROMPT.format(feature_guide=feature_guide_str, focus=focus_text)
+def _claude_version(model: str):
+    """'claude-opus-5-5' -> (5, 5); 'claude-haiku-4-5' -> (4, 5); unknown -> (0, 0).
+    A dated suffix ('claude-opus-4-20250514') is not mistaken for a minor version."""
+    m = re.match(r"claude-[a-z]+-(\d+)(?:-(\d{1,2}))?(?!\d)", model or "")
+    return (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
 
+
+def claude_image_limits(model: str):
+    """(max long edge px, max visual tokens) for this Claude model."""
+    tier = "high_res" if _claude_version(model) >= (4, 7) else "standard"
+    return CLAUDE_IMAGE_LIMITS[tier]
+
+
+def resized_size(width: int, height: int, max_edge: int, max_tokens: int):
+    """The size Claude resizes an image to (largest aspect-preserving size
+    within both limits). Visual tokens = ceil(w/28) * ceil(h/28)."""
+    def fits(w, h):
+        return (math.ceil(w / 28) * 28 <= max_edge and math.ceil(h / 28) * 28 <= max_edge
+                and math.ceil(w / 28) * math.ceil(h / 28) <= max_tokens)
+    if fits(width, height):
+        return width, height
+    if height > width:
+        h, w = resized_size(height, width, max_edge, max_tokens)
+        return w, h
+    aspect = width / height
+    lo, hi = 1, width          # lo always fits; hi never fits
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if fits(mid, max(round(mid / aspect), 1)):
+            lo = mid
+        else:
+            hi = mid
+    return lo, max(round(lo / aspect), 1)
+
+
+def _fit_for_claude(prepared: dict, model: str):
+    """(bytes, width, height) of the image to send to Claude: the prepared
+    image, downscaled here if Claude would otherwise downscale it."""
+    from PIL import Image
+    w, h = prepared["width"], prepared["height"]
+    tw, th = resized_size(w, h, *claude_image_limits(model))
+    if (tw, th) == (w, h):
+        return prepared["bytes"], w, h
+    img = Image.open(io.BytesIO(prepared["bytes"])).resize((tw, th), Image.LANCZOS)
+    buf = io.BytesIO()
+    if prepared["format"] == "jpeg":
+        img.save(buf, format="JPEG", quality=90)
+    else:
+        img.save(buf, format="PNG", optimize=True)
+    return buf.getvalue(), tw, th
+
+
+def _clean_box(box, width=None, height=None):
+    """[x0, y0, x1, y1] of 4 numbers -> ordered, clamped to the image; None if invalid."""
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    try:
+        x0, y0, x1, y1 = (float(v) for v in box)
+    except (TypeError, ValueError):
+        return None
+    if any(math.isnan(v) or math.isinf(v) for v in (x0, y0, x1, y1)):
+        return None
+    x0, x1 = sorted((x0, x1))
+    y0, y1 = sorted((y0, y1))
+    if width:
+        x0, x1 = max(0.0, x0), min(float(width), x1)
+    if height:
+        y0, y1 = max(0.0, y0), min(float(height), y1)
+    if x1 - x0 < 1 or y1 - y0 < 1:
+        return None
+    return [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)]
+
+
+def parse_instances(items, width=None, height=None) -> dict:
+    """Model "instances" list -> {feature: [box, ...]} for COUNTED_FEATURES only.
+    Unknown names and missing / invalid boxes are dropped."""
+    out = {}
+    if not isinstance(items, list):
+        return out
+    for item in items[:MAX_INSTANCES]:
+        if not isinstance(item, dict):
+            continue
+        name = canonical_feature(item.get("name"))
+        name = INSTANCE_ALIASES.get(name, name)
+        if name not in COUNTED_FEATURES:
+            continue
+        box = _clean_box(item.get("box", item.get("bbox")), width, height)
+        if box:
+            out.setdefault(name, []).append(box)
+    return out
+
+
+def scale_instances(instances: dict, sx: float, sy: float) -> dict:
+    """Boxes from the sent image's pixels to the original image's pixels."""
+    return {f: [[round(b[0] * sx, 1), round(b[1] * sy, 1), round(b[2] * sx, 1), round(b[3] * sy, 1)]
+                for b in boxes]
+            for f, boxes in instances.items()}
+
+
+def _build_prompt(feature_guide_str: str, focus_text: str, image_size=None) -> str:
+    size = f"{image_size[0]} x {image_size[1]} px" if image_size else "as given"
+    return VISION_SYSTEM_PROMPT.format(feature_guide=feature_guide_str, focus=focus_text,
+                                       image_size=size)
+
+
+def _call_groq(b64_image: str, image_format: str, prompt_text: str) -> str:
+    """Groq vision call with the free-tier retry ladder; returns the raw text."""
     def _call(reasoning_effort, max_tokens):
         return client.chat.completions.create(
             model=VISION_MODEL,
@@ -475,34 +623,117 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
             reasoning_format="hidden",
         )
 
+    # attempt 1: default settings; on a 429, attempt 2: small token budget;
+    # on another 429, attempt 3: same small budget after a pause.
+    attempts = [(REASONING_EFFORT, MAX_COMPLETION_TOKENS),
+                (LOW_QUOTA_REASONING, LOW_QUOTA_MAX_TOKENS),
+                (LOW_QUOTA_REASONING, LOW_QUOTA_MAX_TOKENS)]
+    response = None
+    for n, (effort, max_tokens) in enumerate(attempts):
+        try:
+            response = _call(effort, max_tokens)
+            break
+        except Exception as e:
+            if not _is_rate_limit(e):
+                raise
+            if _is_daily_limit(e):
+                wait = _retry_after(e)
+                raise DailyLimitError(
+                    "Groq DAILY token limit reached (free tier). "
+                    + (f"Try again in {wait}" if wait else "Try again later")
+                    + ", or upgrade the Groq tier.") from e
+            if n == len(attempts) - 1:
+                raise RuntimeError(
+                    "Groq rate limit reached (free-tier tokens per minute). "
+                    "Wait about a minute and try again, or upgrade the Groq tier. "
+                    f"Details: {e}")
+            if n == len(attempts) - 2:
+                time.sleep(RATE_LIMIT_PAUSE_S)
+    return (response.choices[0].message.content or "").strip(), {}
+
+
+def _get_anthropic_client():
+    global anthropic_client
+    if anthropic_client is None:
+        try:
+            import anthropic
+        except ImportError as e:
+            raise DailyLimitError("The Claude provider needs the 'anthropic' package "
+                                  "(pip install anthropic).") from e
+        # credentials: ANTHROPIC_API_KEY, or a profile from `ant auth login`
+        anthropic_client = anthropic.Anthropic(max_retries=4)
+    return anthropic_client
+
+
+def _uses_server_fallbacks(model: str) -> bool:
+    """Models that accept the server-side refusal fallback parameter."""
+    return any(model == m or model.startswith(m + "-") for m in
+               ("claude-opus-5", "claude-sonnet-5-5", "claude-fable-5"))
+
+
+def _call_anthropic(b64_image: str, image_format: str, prompt_text: str):
+    """Claude vision call; returns (raw text, usage info)."""
+    api = _get_anthropic_client()
+    model = ANTHROPIC_VISION_MODEL
+    kwargs = dict(
+        model=model,
+        max_tokens=ANTHROPIC_MAX_TOKENS,
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "image", "source": {"type": "base64",
+                                             "media_type": f"image/{image_format}",
+                                             "data": b64_image}},
+                {"type": "text", "text": prompt_text},
+            ],
+        }],
+    )
+    if _claude_version(model) >= (4, 6):
+        kwargs["output_config"] = {"effort": ANTHROPIC_EFFORT}
+    if _uses_server_fallbacks(model):
+        # If a safety classifier declines the request, the API re-runs it on a
+        # fallback model in the same call instead of returning nothing.
+        kwargs["betas"] = ["server-side-fallback-2026-07-01"]
+        kwargs["fallbacks"] = "default"
     try:
-        # attempt 1: default settings; on a 429, attempt 2: small token budget;
-        # on another 429, attempt 3: same small budget after a pause.
-        attempts = [(REASONING_EFFORT, MAX_COMPLETION_TOKENS),
-                    (LOW_QUOTA_REASONING, LOW_QUOTA_MAX_TOKENS),
-                    (LOW_QUOTA_REASONING, LOW_QUOTA_MAX_TOKENS)]
-        response = None
-        for n, (effort, max_tokens) in enumerate(attempts):
-            try:
-                response = _call(effort, max_tokens)
-                break
-            except Exception as e:
-                if not _is_rate_limit(e):
-                    raise
-                if _is_daily_limit(e):
-                    wait = _retry_after(e)
-                    raise DailyLimitError(
-                        "Groq DAILY token limit reached (free tier). "
-                        + (f"Try again in {wait}" if wait else "Try again later")
-                        + ", or upgrade the Groq tier.") from e
-                if n == len(attempts) - 1:
-                    raise RuntimeError(
-                        "Groq rate limit reached (free-tier tokens per minute). "
-                        "Wait about a minute and try again, or upgrade the Groq tier. "
-                        f"Details: {e}")
-                if n == len(attempts) - 2:
-                    time.sleep(RATE_LIMIT_PAUSE_S)
-        raw = (response.choices[0].message.content or "").strip()
+        response = api.beta.messages.create(**kwargs)
+    except Exception as e:
+        text = str(e).lower()
+        status = getattr(e, "status_code", None)
+        if "credit balance" in text:
+            raise DailyLimitError("Anthropic credit balance is too low — add credits in the "
+                                  "Claude Console (Billing), or switch VLM_PROVIDER to groq.") from e
+        if status in (401, 403) or "authentication" in text or "api_key" in text or "api key" in text:
+            raise DailyLimitError("Claude credentials not found or invalid — set ANTHROPIC_API_KEY "
+                                  "in week6/.env, or run `ant auth login`.") from e
+        if status == 429:
+            raise RuntimeError(f"Claude rate limit reached (429) — wait a minute and retry. Details: {e}") from e
+        raise
+
+    if response.stop_reason == "refusal":
+        raise RuntimeError("Claude declined to analyse this image (stop_reason: refusal).")
+    raw = "".join(b.text for b in response.content if getattr(b, "type", None) == "text").strip()
+    if not raw:
+        raise RuntimeError(f"Claude returned no text (stop_reason: {response.stop_reason}).")
+    usage = {"model": response.model,
+             "input_tokens": response.usage.input_tokens,
+             "output_tokens": response.usage.output_tokens,
+             "stop_reason": response.stop_reason}
+    return raw, usage
+
+
+def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, focus_text: str,
+                    image_size=None, provider: str = None) -> dict:
+    """Ek single API call karke parse + validate karta hai. Internal helper --
+    extract_features_from_image() isse har pass ke liye call karke union leta hai.
+    image_size: (width, height) of the image as sent -- boxes are in these pixels."""
+    provider = provider or VLM_PROVIDER
+    prompt_text = _build_prompt(feature_guide_str, focus_text, image_size)
+    try:
+        if provider == "anthropic":
+            raw, usage = _call_anthropic(b64_image, image_format, prompt_text)
+        else:
+            raw, usage = _call_groq(b64_image, image_format, prompt_text)
         parsed = _parse_response(raw)
 
         valid_features, rejected, evidence = [], [], {}
@@ -520,12 +751,19 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
             elif name:
                 rejected.append(str(name))
 
+        w, h = image_size if image_size else (None, None)
+        instances = parse_instances(parsed.get("instances"), w, h)
+        for f in instances:            # a located feature is a found feature
+            if f not in valid_features:
+                valid_features.append(f)
+
         title = parsed.get("title_block") if isinstance(parsed.get("title_block"), dict) else {}
         return {
             "success": True,
             "features": valid_features,
             "rejected_features": rejected,
             "evidence": evidence,
+            "instances": instances,
             "part_type": _normalize_part_type(parsed.get("part_type")),
             "material_raw": title.get("material"),
             "tolerance_raw": title.get("tolerance"),
@@ -533,12 +771,13 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
             "confidence": parsed.get("confidence", "medium"),
             "notes": parsed.get("notes", ""),
             "raw_response": raw,
+            "usage": usage,
         }
     except Exception as e:
         kind = ("daily_limit" if isinstance(e, DailyLimitError)
                 else "rate_limit" if _is_rate_limit(e) else "api_error")
         return {
-            "success": False, "features": [], "rejected_features": [],
+            "success": False, "features": [], "rejected_features": [], "instances": {},
             "confidence": None, "notes": "",
             "error": f"Vision API error: {str(e)}",
             "error_type": kind,
@@ -578,6 +817,59 @@ def _first(values):
         if v not in (None, "", "null"):
             return v
     return None
+
+
+def box_iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _center_in(a, b) -> bool:
+    cx, cy = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+    return b[0] <= cx <= b[2] and b[1] <= cy <= b[3]
+
+
+def same_instance(a, b) -> bool:
+    """Two boxes from different passes mark the same physical feature."""
+    return box_iou(a, b) >= 0.3 or _center_in(a, b) or _center_in(b, a)
+
+
+def merge_instances(pass_instances: list) -> dict:
+    """
+    Instances from several passes -> one list per feature. A box joins the
+    best-overlapping instance that no box of its own pass has joined yet;
+    otherwise it is a new instance (union, like the feature list). The merged
+    box is the mean of its member boxes; "passes" = how many passes saw it.
+    """
+    merged = {}
+    for feat in COUNTED_FEATURES:
+        clusters = []
+        for p, inst in enumerate(pass_instances):
+            for box in inst.get(feat, []):
+                best, best_iou = None, -1.0
+                for c in clusters:
+                    if p in c["passes"] or not same_instance(box, c["box"]):
+                        continue
+                    iou = box_iou(box, c["box"])
+                    if iou > best_iou:
+                        best, best_iou = c, iou
+                if best is None:
+                    clusters.append({"box": list(box), "members": [box], "passes": {p}})
+                else:
+                    best["members"].append(box)
+                    best["passes"].add(p)
+                    best["box"] = [round(sum(m[i] for m in best["members"]) / len(best["members"]), 1)
+                                   for i in range(4)]
+        if clusters:
+            merged[feat] = [{"box": c["box"], "passes": len(c["passes"])} for c in clusters]
+    return merged
+
+
+def instance_counts(instances: dict) -> dict:
+    return {f: len(v) for f, v in instances.items() if v}
 
 
 def merge_passes(samples: list, pass_names: list) -> dict:
@@ -674,7 +966,7 @@ def _failure(msg: str, **extra) -> dict:
 
 def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
                                 passes: list = None, parallel: bool = None,
-                                use_cache: bool = True) -> dict:
+                                use_cache: bool = True, provider: str = None) -> dict:
     """
     Main entry point. Drawing (PNG / JPG / PDF bytes) leke features, title
     block aur dimensions extract karta hai.
@@ -682,7 +974,8 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
     passes   : default EXTRACTION_PASSES (["geometry", "annotation"]); evaluation
                ke liye sirf ek pass bhi diya ja sakta hai.
     parallel : passes ek saath chalao (default PARALLEL_PASSES).
-    use_cache: same prepared image + same passes -> cached result.
+    use_cache: same prepared image + same passes + same model -> cached result.
+    provider : "groq" / "anthropic" (default VLM_PROVIDER).
 
     Returns (success case):
         {
@@ -699,15 +992,23 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
             "title_block": {"material": "Steel"/None, "tolerance": "0.02mm"/None,
                             "material_raw": ..., "tolerance_raw": ...},
             "dimensions": {"diameter_mm": ..., "length_mm": ..., "width_mm": ..., "depth_mm": ...},
+            "instances": {"Hole": [{"box": [x0, y0, x1, y1], "passes": 2}, ...], ...},
+                                           # boxes in ORIGINAL image pixels
+            "counts": {"Hole": 4, ...},    # merged instances per counted feature
             "warnings": [...],             # consistency / preparation notes
-            "per_pass": [{"pass", "success", "features"}, ...],
+            "per_pass": [{"pass", "success", "features", "instances", "counts", "usage"}, ...],
+            "provider": "groq/anthropic", "model": "...",
             "image_info": {...},           # what was actually sent
             "passes_requested": int, "passes_succeeded": int,
             "consensus_mode": "union", "cached": bool, "notes": "...", "raw_response": "...",
         }
     """
-    if client is None:
+    provider = (provider or VLM_PROVIDER).strip().lower()
+    if provider not in PROVIDERS:
+        return _failure(f"Unknown VLM provider '{provider}' — use one of {', '.join(PROVIDERS)}.")
+    if provider == "groq" and client is None:
         return _failure("GROQ_API_KEY not configured.")
+    model = ANTHROPIC_VISION_MODEL if provider == "anthropic" else VISION_MODEL
 
     pass_names = list(passes or EXTRACTION_PASSES)
     unknown = [p for p in pass_names if p not in PASS_FOCUS]
@@ -719,22 +1020,33 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
     except ImagePreparationError as e:
         return _failure(str(e))
 
-    key = (hashlib.sha256(prepared["bytes"]).hexdigest(), PROMPT_VERSION, VISION_MODEL, tuple(pass_names))
+    effort = ANTHROPIC_EFFORT if provider == "anthropic" else REASONING_EFFORT
+    key = (hashlib.sha256(prepared["bytes"]).hexdigest(), PROMPT_VERSION, provider, model,
+           effort, tuple(pass_names))
     if use_cache and key in _CACHE:
         _CACHE.move_to_end(key)
         cached = copy.deepcopy(_CACHE[key])
         cached["cached"] = True
         return cached
 
-    b64_image = _encode_image(prepared["bytes"])
+    if provider == "anthropic":
+        send_bytes, send_w, send_h = _fit_for_claude(prepared, model)
+    else:
+        send_bytes, send_w, send_h = prepared["bytes"], prepared["width"], prepared["height"]
+    b64_image = _encode_image(send_bytes)
     feature_guide_str = "\n".join(
         f"- {f}: {FEATURE_GUIDE.get(f, 'no description')}" for f in GEOMETRY_FEATURES
     )
 
     def run(p):
-        return _extract_single(b64_image, prepared["format"], feature_guide_str, PASS_FOCUS[p])
+        return _extract_single(b64_image, prepared["format"], feature_guide_str, PASS_FOCUS[p],
+                               image_size=(send_w, send_h), provider=provider)
 
-    use_parallel = PARALLEL_PASSES if parallel is None else parallel
+    # Claude's rate limits are far above two concurrent requests; Groq's free tier is not.
+    if parallel is None:
+        use_parallel = PARALLEL_PASSES or provider == "anthropic"
+    else:
+        use_parallel = parallel
     if use_parallel and len(pass_names) > 1:
         with ThreadPoolExecutor(max_workers=len(pass_names)) as pool:
             samples = list(pool.map(run, pass_names))
@@ -750,22 +1062,35 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
                 break
 
     image_info = {k: v for k, v in prepared.items() if k != "bytes"}
+    image_info.update(sent_width=send_w, sent_height=send_h)
+    # boxes: sent-image pixels -> original-image pixels
+    sx, sy = prepared["original_width"] / send_w, prepared["original_height"] / send_h
+    for s in samples:
+        s["instances"] = scale_instances(s.get("instances") or {}, sx, sy)
     per_pass = [{"pass": n, "success": s["success"], "features": s["features"],
+                 "instances": s["instances"], "counts": instance_counts(s["instances"]),
+                 "usage": s.get("usage") or {},
                  "error": s.get("error"), "error_type": s.get("error_type")}
                 for n, s in zip(pass_names, samples)]
 
     if not any(s["success"] for s in samples):
         return _failure(samples[0].get("error", "All extraction passes failed."),
                         per_pass=per_pass, image_info=image_info,
-                        error_type=samples[0].get("error_type"))
+                        error_type=samples[0].get("error_type"),
+                        provider=provider, model=model)
 
     merged = merge_passes(samples, pass_names)
     merged["warnings"] = prepared["warnings"] + merged["warnings"]
     last_ok = [s for s in samples if s["success"]][-1]
+    instances = merge_instances([s["instances"] for s in samples if s["success"]])
 
     result = {
         "success": True,
         **merged,
+        "instances": instances,
+        "counts": instance_counts(instances),
+        "provider": provider,
+        "model": model,
         "raw_response": last_ok["raw_response"],
         "consensus_mode": "union",
         "passes_requested": len(pass_names),
@@ -837,7 +1162,8 @@ if __name__ == "__main__":
     print(f"Prepared    : {prep['original_width']}x{prep['original_height']} -> "
           f"{prep['width']}x{prep['height']} {prep['format']}, {prep['size_kb']} KB")
 
-    if not GROQ_API_KEY:
+    print(f"Provider    : {VLM_PROVIDER}")
+    if VLM_PROVIDER == "groq" and not GROQ_API_KEY:
         print("⚠️  GROQ_API_KEY not set — skipping the live API call.")
     else:
         result = extract_features_from_image(raw_bytes, os.path.splitext(path)[1].lstrip("."))
@@ -849,6 +1175,7 @@ if __name__ == "__main__":
             print(f"Part type   : {result['part_type']}")
             print(f"Title block : {result['title_block']}")
             print(f"Dimensions  : {result['dimensions']}")
+            print(f"Counts      : {result['counts']}")
             print(f"Confidence  : {result['confidence']} (model said {result['model_confidence']})")
             for f, ev in result["evidence"].items():
                 print(f"  {f:<14} {' | '.join(ev)}")
