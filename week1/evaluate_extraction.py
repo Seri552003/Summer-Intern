@@ -15,15 +15,27 @@
 #   - baaki har prediction -> FP; required jo nahi mila -> FN
 # Title block: material aur tolerance exact match accuracy.
 #
-# Usage (needs GROQ_API_KEY; ~2 API calls per drawing):
+# Counting + localization (countable features: Hole, Counterbore, Countersink,
+# Slot, Pocket, Keyway, Boss), against the exact ground-truth boxes:
+#   - count accuracy / MAE per (drawing, feature) pair, and the share of
+#     drawings where every count is right
+#   - localization: a predicted box matches a true instance if its centre lies
+#     inside one of that instance's view boxes (padded slightly); one-to-one
+#     greedy matching by IoU -> precision / recall / F1, plus mean IoU and the
+#     share of matches with IoU >= 0.5
+#
+# Usage (~2 API calls per drawing):
 #   python generate_test_drawings.py              # once, from repo root
-#   cd week1 && python evaluate_extraction.py     # writes data/vlm_eval_*.json/.md
+#   cd week1 && python evaluate_extraction.py     # Groq (GROQ_API_KEY), data/vlm_eval_*.json/.md
+#   python evaluate_extraction.py --provider anthropic        # Claude, data/vlm_eval_*_anthropic.*
+#   python evaluate_extraction.py --provider anthropic --model claude-sonnet-5-5
 #   python evaluate_extraction.py --limit 5 --delay 30
 #   python evaluate_extraction.py --rescore       # re-score saved predictions, no API
 #   python evaluate_extraction.py --resume        # keep finished drawings, run the rest
 #
-# Groq free tier has a DAILY token quota (~20 drawings). When it is hit the run
-# stops, saves what it has, and `--resume` (later / next day) finishes the rest.
+# Groq free tier has a DAILY token quota (~20 drawings). When it is hit (or a
+# Claude account runs out of credit) the run stops, saves what it has, and
+# `--resume` finishes the rest later.
 
 import os
 import sys
@@ -35,10 +47,27 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(_THIS_DIR, ".."))
 DEFAULT_IMAGES = os.path.join(ROOT, "sample_drawings")
 DEFAULT_LABELS = os.path.join(DEFAULT_IMAGES, "labels.json")
-DEFAULT_RESULTS = os.path.join(ROOT, "data", "vlm_eval_results.json")
-DEFAULT_REPORT = os.path.join(ROOT, "data", "vlm_eval_report.md")
 
 MODES = ["geometry", "annotation", "union"]
+
+# A predicted box's centre may fall this far outside a true box and still match:
+# max(LOC_PAD_PX, LOC_PAD_FRAC x box side) on each side.
+LOC_PAD_PX = 4
+LOC_PAD_FRAC = 0.15
+
+# USD per million tokens (input, output), for the cost line in the report.
+PRICES_PER_MTOK = {
+    "claude-opus-5-5": (4.00, 20.00),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
+
+
+def default_paths(provider: str):
+    """Results / report files per provider; Groq keeps the original names."""
+    suffix = "" if provider == "groq" else f"_{provider}"
+    return (os.path.join(ROOT, "data", f"vlm_eval_results{suffix}.json"),
+            os.path.join(ROOT, "data", f"vlm_eval_report{suffix}.md"))
 
 
 # ════════════════════════════════════════════════════
@@ -90,6 +119,123 @@ def predictions_for_mode(result: dict, mode: str):
     return None
 
 
+def instances_for_mode(result: dict, mode: str):
+    """{feature: [box, ...]} predicted in one mode (None = not available)."""
+    if not result or not result.get("success") or "instances" not in result:
+        return None
+    if mode == "union":
+        return {f: [i["box"] for i in insts] for f, insts in result["instances"].items()}
+    for p in result.get("per_pass", []):
+        if p["pass"] == mode:
+            return p.get("instances", {}) if p["success"] else None
+    return None
+
+
+def _iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _centre_inside(pred, true) -> bool:
+    px = max(LOC_PAD_PX, LOC_PAD_FRAC * (true[2] - true[0]))
+    py = max(LOC_PAD_PX, LOC_PAD_FRAC * (true[3] - true[1]))
+    cx, cy = (pred[0] + pred[2]) / 2, (pred[1] + pred[3]) / 2
+    return true[0] - px <= cx <= true[2] + px and true[1] - py <= cy <= true[3] + py
+
+
+def match_instances(pred_boxes: list, true_instances: list) -> list:
+    """One-to-one matches [(pred index, true index, IoU)]. A prediction may
+    match a true instance through ANY of its view boxes (centre inside);
+    pairs are taken greedily, best IoU first."""
+    pairs = []
+    for i, p in enumerate(pred_boxes):
+        for j, inst in enumerate(true_instances):
+            hits = [b for b in inst["boxes"] if _centre_inside(p, b)]
+            if hits:
+                pairs.append((max(_iou(p, b) for b in hits), i, j))
+    used_p, used_t, matches = set(), set(), []
+    for iou, i, j in sorted(pairs, key=lambda t: -t[0]):
+        if i not in used_p and j not in used_t:
+            used_p.add(i)
+            used_t.add(j)
+            matches.append((i, j, iou))
+    return matches
+
+
+def score_instances(pred: dict, label: dict) -> dict:
+    """Counts + localization for one drawing. pred = {feature: [box, ...]}."""
+    true = label.get("instances", {})
+    feats = sorted(set(true) | {f for f, b in pred.items() if b})
+    per_feature = {}
+    for f in feats:
+        boxes, insts = pred.get(f, []), true.get(f, [])
+        m = match_instances(boxes, insts)
+        per_feature[f] = {"true": len(insts), "pred": len(boxes), "matched": len(m),
+                          "ious": [round(x[2], 4) for x in m]}
+    return {
+        "per_feature": per_feature,
+        "counts_exact": all(r["true"] == r["pred"] for r in per_feature.values()),
+    }
+
+
+def aggregate_instances(complete: list, labels: dict, mode: str) -> dict:
+    """Count / localization metrics of one mode over drawings with instance output."""
+    pairs = exact_pairs = abs_err = drawings = drawings_exact = 0
+    tp = fp = fn = 0
+    ious, per_feature = [], {}
+    for rec in complete:
+        pred = instances_for_mode(rec["result"], mode)
+        if pred is None:
+            continue
+        s = score_instances(pred, labels[rec["image"]])
+        drawings += 1
+        drawings_exact += s["counts_exact"]
+        for f, r in s["per_feature"].items():
+            pairs += 1
+            exact_pairs += r["true"] == r["pred"]
+            abs_err += abs(r["true"] - r["pred"])
+            tp += r["matched"]
+            fp += r["pred"] - r["matched"]
+            fn += r["true"] - r["matched"]
+            ious += r["ious"]
+            row = per_feature.setdefault(f, {"true": 0, "pred": 0, "matched": 0})
+            for k in row:
+                row[k] += r[k]
+    if not drawings:
+        return {"drawings": 0}
+    return {
+        "drawings": drawings,
+        "count_accuracy": round(exact_pairs / pairs, 4) if pairs else 1.0,
+        "count_mae": round(abs_err / pairs, 4) if pairs else 0.0,
+        "drawings_all_counts_right": round(drawings_exact / drawings, 4),
+        "loc": {**_prf(tp, fp, fn), "tp": tp, "fp": fp, "fn": fn},
+        "mean_iou": round(sum(ious) / len(ious), 4) if ious else 0.0,
+        "iou50_rate": round(sum(i >= 0.5 for i in ious) / len(ious), 4) if ious else 0.0,
+        "per_feature": dict(sorted(per_feature.items())),
+    }
+
+
+def usage_totals(records: list) -> dict:
+    """Tokens summed over every pass of every record (Claude reports usage)."""
+    tin = tout = 0
+    for rec in records:
+        for p in (rec.get("result") or {}).get("per_pass", []):
+            u = p.get("usage") or {}
+            tin += u.get("input_tokens", 0) or 0
+            tout += u.get("output_tokens", 0) or 0
+    return {"input_tokens": tin, "output_tokens": tout}
+
+
+def estimate_cost(usage: dict, model: str):
+    price = PRICES_PER_MTOK.get(model)
+    if not price or not (usage["input_tokens"] or usage["output_tokens"]):
+        return None
+    return round((usage["input_tokens"] * price[0] + usage["output_tokens"] * price[1]) / 1e6, 4)
+
+
 def aggregate(records: list, labels: dict) -> dict:
     """records = [{"image": fname, "result": extractor_result}, ...]
 
@@ -121,7 +267,8 @@ def aggregate(records: list, labels: dict) -> dict:
         summary[mode] = {**_prf(tp, fp, fn), "tp": tp, "fp": fp, "fn": fn,
                          "exact_match_rate": round(exact / scored, 4) if scored else 0.0,
                          "drawings": scored,
-                         "per_feature": dict(sorted(per_feature.items()))}
+                         "per_feature": dict(sorted(per_feature.items())),
+                         "instances": aggregate_instances(complete, labels, mode)}
 
     mat_ok = tol_ok = n = 0
     for rec in complete:
@@ -135,6 +282,7 @@ def aggregate(records: list, labels: dict) -> dict:
         "material_accuracy": round(mat_ok / n, 4) if n else 0.0,
         "tolerance_accuracy": round(tol_ok / n, 4) if n else 0.0,
     }
+    summary["usage"] = usage_totals(records)
     return summary
 
 
@@ -156,8 +304,13 @@ def render_report(summary: dict, records: list, labels: dict, model: str) -> str
                      f"{s['exact_match_rate']:.1%} | {s['tp']} | {s['fp']} | {s['fn']} |")
     tb = summary["title_block"]
     lines += ["", f"Title block: material {tb['material_accuracy']:.1%}, "
-                  f"tolerance {tb['tolerance_accuracy']:.1%} ({tb['drawings']} drawings)", "",
-              "## Per-feature recall (union)", "", "| Feature | Found | False positives |", "| --- | --- | --- |"]
+                  f"tolerance {tb['tolerance_accuracy']:.1%} ({tb['drawings']} drawings)"]
+    usage = summary.get("usage") or {}
+    if usage.get("input_tokens") or usage.get("output_tokens"):
+        cost = estimate_cost(usage, model)
+        lines += ["", f"Tokens: {usage['input_tokens']:,} input, {usage['output_tokens']:,} output"
+                      + (f" (≈ ${cost:.2f})" if cost is not None else "")]
+    lines += [""] + _instance_report(summary, records, labels) + ["## Per-feature recall (union)", "", "| Feature | Found | False positives |", "| --- | --- | --- |"]
     for f, row in summary["union"]["per_feature"].items():
         found = f"{row['found']}/{row['total']}" if row["total"] else "—"
         lines.append(f"| {f} | {found} | {row.get('false_positives', 0)} |")
@@ -171,6 +324,47 @@ def render_report(summary: dict, records: list, labels: dict, model: str) -> str
         lines.append(f"| {rec['image']} | {', '.join(s['missed']) or '—'} | "
                      f"{', '.join(s['false_positives']) or '—'} |")
     return "\n".join(lines) + "\n"
+
+
+def _fmt_counts(counts: dict) -> str:
+    return ", ".join(f"{f} {n}" for f, n in sorted(counts.items()) if n) or "—"
+
+
+def _instance_report(summary: dict, records: list, labels: dict) -> list:
+    if not summary["union"].get("instances", {}).get("drawings"):
+        return ["## Counting and localization", "",
+                "Not available: these results come from a prompt version without instance boxes.", ""]
+    lines = ["## Counting and localization", "",
+             "Countable features: Hole, Counterbore, Countersink, Slot, Pocket, Keyway, Boss. "
+             "A box matches a true instance if its centre lies inside one of the instance's "
+             "view boxes.", "",
+             "| Mode | Count accuracy | Count MAE | Drawings with all counts right | "
+             "Box precision | Box recall | Box F1 | Mean IoU | IoU ≥ 0.5 |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for mode in MODES:
+        s = summary[mode]["instances"]
+        if not s.get("drawings"):
+            continue
+        lines.append(f"| {mode} | {s['count_accuracy']:.1%} | {s['count_mae']:.2f} | "
+                     f"{s['drawings_all_counts_right']:.1%} | {s['loc']['precision']:.1%} | "
+                     f"{s['loc']['recall']:.1%} | {s['loc']['f1']:.1%} | {s['mean_iou']:.2f} | "
+                     f"{s['iou50_rate']:.1%} |")
+    lines += ["", "| Feature (union) | True instances | Predicted | Matched |", "| --- | --- | --- | --- |"]
+    for f, row in summary["union"]["instances"]["per_feature"].items():
+        lines.append(f"| {f} | {row['true']} | {row['pred']} | {row['matched']} |")
+    lines += ["", "| Drawing (union) | True counts | Predicted counts |", "| --- | --- | --- |"]
+    for rec in records:
+        if not is_complete_record(rec):
+            continue
+        pred = instances_for_mode(rec["result"], "union")
+        if pred is None:
+            continue
+        true = labels[rec["image"]].get("counts", {})
+        got = {f: len(b) for f, b in pred.items()}
+        if true or any(got.values()):
+            mark = "" if true == {f: n for f, n in got.items() if n} else " ✗"
+            lines.append(f"| {rec['image']}{mark} | {_fmt_counts(true)} | {_fmt_counts(got)} |")
+    return lines + [""]
 
 
 # ════════════════════════════════════════════════════
@@ -210,11 +404,18 @@ def run_evaluation(images_dir: str, labels: dict, extract_fn, delay_s: float = 1
         result = extract_fn(data, os.path.splitext(fname)[1].lstrip(".") or "png")
         secs = round(time.time() - t0, 2)
         if hit_daily_limit(result):
-            log(f"[{i}/{len(names)}] {fname:<45} {secs:>6}s  STOPPED: Groq daily token limit reached.")
+            err = result.get("error") or next((p.get("error") for p in result.get("per_pass", [])
+                                               if p.get("error_type") == "daily_limit"), "")
+            log(f"[{i}/{len(names)}] {fname:<45} {secs:>6}s  STOPPED: {err or 'daily limit reached'}")
             log(f"Stopping here — {len(names) - i + 1} drawing(s) left. "
                 "Run again later with --resume to finish them.")
             break
         status = "ok" if result.get("success") else f"FAILED: {result.get('error')}"
+        if result.get("success") and result.get("counts"):
+            status += f"  counts: {_fmt_counts(result['counts'])}"
+        used = usage_totals([{"result": result}])
+        if used["output_tokens"]:
+            status += f"  tokens: {used['input_tokens']} in / {used['output_tokens']} out"
         log(f"[{i}/{len(names)}] {fname:<45} {secs:>6}s  {status}")
         records.append({"image": fname, "seconds": secs, "result": result})
         if delay_s and i < len(names):
@@ -231,9 +432,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Evaluate the VLM feature extractor on labelled drawings.")
     ap.add_argument("--images", default=DEFAULT_IMAGES)
     ap.add_argument("--labels", default=DEFAULT_LABELS)
-    ap.add_argument("--out", default=DEFAULT_RESULTS)
-    ap.add_argument("--report", default=DEFAULT_REPORT)
-    ap.add_argument("--delay", type=float, default=15.0, help="seconds between drawings (rate limits)")
+    ap.add_argument("--provider", choices=["groq", "anthropic"], default=None,
+                    help="vision provider (default: VLM_PROVIDER, else groq)")
+    ap.add_argument("--model", default=None, help="override the provider's vision model")
+    ap.add_argument("--effort", default=None, help="Claude effort: low / medium / high")
+    ap.add_argument("--out", default=None, help="results JSON (default: per provider, in data/)")
+    ap.add_argument("--report", default=None, help="Markdown report (default: per provider, in data/)")
+    ap.add_argument("--delay", type=float, default=None,
+                    help="seconds between drawings (default: 15 for Groq's free tier, 0 for Claude)")
     ap.add_argument("--limit", type=int, default=None, help="only the first N drawings")
     ap.add_argument("--rescore", action="store_true", help="re-score saved predictions, no API calls")
     ap.add_argument("--resume", action="store_true",
@@ -248,37 +454,62 @@ def main(argv=None):
     sys.path.insert(0, _THIS_DIR)
     import image_feature_extractor as ife
 
+    provider = (args.provider or ife.VLM_PROVIDER or "groq").lower()
+    if provider not in ife.PROVIDERS:
+        sys.exit(f"Unknown provider '{provider}' — use one of {', '.join(ife.PROVIDERS)}.")
+    if args.model:
+        if provider == "anthropic":
+            ife.ANTHROPIC_VISION_MODEL = args.model
+        else:
+            ife.VISION_MODEL = args.model
+    if args.effort:
+        ife.ANTHROPIC_EFFORT = args.effort
+    model = ife.ANTHROPIC_VISION_MODEL if provider == "anthropic" else ife.VISION_MODEL
+    out_default, report_default = default_paths(provider)
+    out_path, report_path = args.out or out_default, args.report or report_default
+    delay = args.delay if args.delay is not None else (15.0 if provider == "groq" else 0.0)
+
     if args.rescore:
-        with open(args.out) as f:
-            records = json.load(f)["records"]
+        with open(out_path) as f:
+            saved = json.load(f)
+        records = saved["records"]
+        model = saved.get("model", model)
+        provider = saved.get("provider", provider)
+        prompt_version = saved.get("prompt_version", ife.PROMPT_VERSION)
     else:
-        if ife.client is None:
+        if provider == "groq" and ife.client is None:
             sys.exit("GROQ_API_KEY is not set — the evaluation calls the real vision model.")
+        prompt_version = ife.PROMPT_VERSION
         kept = []
-        if args.resume and os.path.exists(args.out):
-            with open(args.out) as f:
+        if args.resume and os.path.exists(out_path):
+            with open(out_path) as f:
                 old = json.load(f)
-            if old.get("prompt_version") == ife.PROMPT_VERSION and old.get("model") == ife.VISION_MODEL:
+            same = (old.get("prompt_version") == ife.PROMPT_VERSION and old.get("model") == model
+                    and old.get("provider", "groq") == provider)
+            if same:
                 kept = [r for r in old.get("records", []) if is_complete_record(r) and r["image"] in labels]
                 print(f"Resuming: {len(kept)} drawing(s) already done, running the rest.")
             else:
                 print("Saved results are from a different prompt/model — starting fresh.")
+        print(f"Provider: {provider} · model: {model}"
+              + (f" · effort: {ife.ANTHROPIC_EFFORT}" if provider == "anthropic" else ""))
         new = run_evaluation(args.images, labels,
-                             lambda b, fmt: ife.extract_features_from_image(b, fmt, use_cache=False),
-                             delay_s=args.delay, limit=args.limit, skip=[r["image"] for r in kept])
+                             lambda b, fmt: ife.extract_features_from_image(
+                                 b, fmt, use_cache=False, provider=provider),
+                             delay_s=delay, limit=args.limit, skip=[r["image"] for r in kept])
         records = sorted(kept + [{**r, "result": _strip(r["result"])} for r in new],
                          key=lambda r: r["image"])
 
     summary = aggregate(records, labels)
-    os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    with open(args.out, "w") as f:
-        json.dump({"model": ife.VISION_MODEL, "prompt_version": ife.PROMPT_VERSION,
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, "w") as f:
+        json.dump({"provider": provider, "model": model, "prompt_version": prompt_version,
                    "summary": summary, "records": records}, f, indent=2)
-    report = render_report(summary, records, labels, ife.VISION_MODEL)
-    with open(args.report, "w", encoding="utf-8") as f:
+    report = render_report(summary, records, labels, model)
+    with open(report_path, "w", encoding="utf-8") as f:
         f.write(report)
     print("\n" + report)
-    print(f"Saved {args.out} and {args.report}")
+    print(f"Saved {out_path} and {report_path}")
 
 
 if __name__ == "__main__":
