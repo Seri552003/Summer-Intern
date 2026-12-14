@@ -135,6 +135,22 @@ Groq's free tier has a **daily** token quota, which covers about 20 drawings (tw
 
 The script reports **precision, recall, F1 and exact-match rate** for the geometry pass alone, the annotation pass alone and the union. The single-pass numbers come from the same run, so there are no extra API calls. It also reports per-feature recall, per-drawing misses and false positives, and title-block accuracy. Results go to `data/vlm_eval_results.json` and `data/vlm_eval_report.md`.
 
+### Results (Qwen3.8-27B via Groq, 19 labelled drawings)
+
+| Mode | Precision | Recall | F1 | Exact match |
+| --- | --- | --- | --- | --- |
+| Geometry pass only | 97.0 % | 92.9 % | 94.9 % | 68.4 % |
+| Annotation pass only | 94.4 % | 95.7 % | 95.0 % | 68.4 % |
+| **Union (N = 2)** | **94.4 %** | **95.7 %** | **95.0 %** | **68.4 %** |
+
+Title block: **material 100 %, tolerance 100 %** (19/19 drawings). Full report: [`data/vlm_eval_report.md`](data/vlm_eval_report.md).
+
+- The union recovered every feature that the geometry pass missed (recall 92.9 % → 95.7 %). On this set it matched the annotation pass alone rather than exceeding it, because the two passes rarely missed *different* features.
+- Remaining errors:
+  - **Face** was missed on 3 drawings where a faced surface is shown only by a surface-finish symbol.
+  - **Fillet** was reported on 3 drawings with rounded shapes that are not fillets (rounded keyway ends, gear teeth).
+- The drawings are synthetic and drawn by `generate_test_drawings.py`. Real scans and hand sketches are expected to be harder.
+
 ### What It Can Read
 
 The extractor is designed to work on a range of drawing types:
@@ -447,6 +463,7 @@ All tests run offline: the Groq client and the LLM planner are replaced by stubs
 | Tests                         | 146 / 146 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq (~1–3s response time)           |
+| VLM feature extraction        | 95.0 % F1 on 19 labelled drawings; title block 100 % |
 | Interface                      | Interactive Streamlit dashboard with Pareto visualization |
 
 ---
@@ -468,7 +485,7 @@ All tests run offline: the Groq client and the LLM planner are replaced by stubs
 - Calibrate cutting-parameter tables against real machining data where available.
 - Review low-confidence precedence rules for possible promotion to enforced status.
 - Extend the LLM Planner to accept free-text natural-language part descriptions.
-- Run `week1/evaluate_extraction.py` with a Groq key and publish the precision/recall numbers; then compare union vs. majority-vote consensus, and add real (scanned / hand-drawn) drawings to the labelled set.
+- Add real (scanned / hand-drawn) drawings to the labelled VLM benchmark, and measure run-to-run stability of single-pass vs. union extraction.
 - Let NSGA-II also mutate *which* alternative operation chain a feature uses (e.g. Drilling vs. Drilling+Reaming), not only operation order.
 
 ---
