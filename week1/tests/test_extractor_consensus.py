@@ -213,3 +213,15 @@ def test_daily_limit_fails_fast_and_skips_remaining_passes(monkeypatch):
     assert "DAILY" in res["error"] and "30m21.744s" in res["error"]
     assert fake.calls == ["geometry"]           # no retries, annotation pass skipped
     assert sleeps == []
+
+
+def test_partial_result_is_not_cached(monkeypatch):
+    # annotation pass hits the daily limit -> partial result must not be replayed later
+    reply = {"features": ["Hole"], "confidence": "high", "notes": ""}
+    r1, fake = _extract(monkeypatch, reply,
+                        Exception("Error code: 429 - Rate limit reached ... tokens per day (TPD)"))
+    assert r1["success"] and r1["passes_succeeded"] == 1
+    calls_before = len(fake.calls)
+    r2 = ife.extract_features_from_image(IMG, "png")
+    assert r2["cached"] is False
+    assert len(fake.calls) > calls_before       # API was called again

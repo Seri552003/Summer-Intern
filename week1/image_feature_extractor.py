@@ -773,7 +773,9 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
         "image_info": image_info,
         "cached": False,
     }
-    if use_cache:
+    # Cache only complete results: if a pass failed (rate / daily limit, API
+    # error) the next attempt must call the API again, not replay a partial result.
+    if use_cache and all(s["success"] for s in samples):
         _CACHE[key] = copy.deepcopy(result)
         while len(_CACHE) > CACHE_SIZE:
             _CACHE.popitem(last=False)
