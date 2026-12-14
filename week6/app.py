@@ -76,6 +76,15 @@ TOTAL_INK = "#3d4754"
 SEQ_BLUE = [[0.0, "#84b9f3"], [0.25, "#519ced"], [0.5, "#257de0"],
             [0.75, "#1b64be"], [1.0, "#0e3d7e"]]
 
+# Countable drawing features -> fixed categorical colour (colour follows the
+# feature, never its rank). Boxes also carry a text label and a counts table,
+# since several of these are below 3:1 contrast on white.
+INSTANCE_FEATURES = ["Hole", "Counterbore", "Countersink", "Slot", "Pocket", "Keyway", "Boss"]
+INSTANCE_COLORS = dict(zip(INSTANCE_FEATURES, [BLUE, ORANGE, AQUA, "#f2a600", "#ee7fac",
+                                               "#008a17", "#6a4ce2"]))
+INSTANCE_ABBR = {"Hole": "H", "Counterbore": "CB", "Countersink": "CS", "Slot": "S",
+                 "Pocket": "P", "Keyway": "K", "Boss": "B"}
+
 MACHINE_STYLE = {            # op_class -> (label, colour)
     "mill":      ("Milling", BLUE),
     "lathe":     ("Lathe", ORANGE),
@@ -521,6 +530,100 @@ def make_pareto_charts(data_list, best_route_name, key_prefix):
     return True
 
 
+def make_drawing_overlay(image, instances, orig_size, n_passes):
+    """The drawing with one box per located feature instance. image: PIL image
+    of the drawing; boxes are in original-image pixels (orig_size)."""
+    W, H = orig_size
+    shown = image.copy()
+    shown.thumbnail((1400, 1400))          # display copy; axes stay in original pixels
+    fig = go.Figure()
+    fig.add_layout_image(dict(source=shown, xref="x", yref="y", x=0, y=0, sizex=W, sizey=H,
+                              xanchor="left", yanchor="top", sizing="stretch", layer="below"))
+    # Holes sit inside counterbores / countersinks: label holes below-right and
+    # everything else above-left, so concentric labels do not collide.
+    labels = {"hole": ([], [], []), "other": ([], [], [])}
+    # Larger boxes first, so a hole drawn inside its counterbore stays on top
+    # and can still be hovered; legend order stays fixed by legendrank.
+    items = [(feat, k, inst) for feat in INSTANCE_FEATURES
+             for k, inst in enumerate(instances.get(feat, []), start=1)]
+    items.sort(key=lambda t: -(t[2]["box"][2] - t[2]["box"][0]) * (t[2]["box"][3] - t[2]["box"][1]))
+    in_legend = set()
+    for feat, k, inst in items:
+        x0, y0, x1, y1 = inst["box"]
+        agreed = inst.get("passes", 1) >= n_passes
+        # extra vertices along each side: hovering anywhere on an outline picks
+        # the nearest box, so a hole and its counterbore are both reachable
+        t = [i / 6 for i in range(6)]
+        px = ([x0 + (x1 - x0) * f for f in t] + [x1] * 6 + [x1 - (x1 - x0) * f for f in t] + [x0] * 6 + [x0])
+        py = ([y0] * 6 + [y0 + (y1 - y0) * f for f in t] + [y1] * 6 + [y1 - (y1 - y0) * f for f in t] + [y0])
+        fig.add_trace(go.Scatter(
+            x=px, y=py, mode="lines", hoveron="points",
+            line=dict(color=INSTANCE_COLORS[feat], width=2, dash="solid" if agreed else "dash"),
+            name=f"{feat} ({len(instances[feat])})", legendgroup=feat,
+            showlegend=feat not in in_legend, legendrank=INSTANCE_FEATURES.index(feat),
+            hovertemplate=(f"<b>{feat} {k}</b><br>seen in {inst.get('passes', 1)}/{n_passes} passes"
+                           f"{'' if agreed else ' · verify'}<br>"
+                           f"x {x0:.0f}–{x1:.0f}, y {y0:.0f}–{y1:.0f} px<extra></extra>")))
+        in_legend.add(feat)
+        pos, (lx, ly) = ("hole", (x1, y1)) if feat == "Hole" else ("other", (x0, y0))
+        labels[pos][0].append(lx)
+        labels[pos][1].append(ly)
+        labels[pos][2].append(f"{INSTANCE_ABBR[feat]}{k}")
+    for pos, (lx, ly, lt) in labels.items():
+        fig.add_trace(go.Scatter(x=lx, y=ly, mode="text", text=lt,
+                                 textposition="bottom right" if pos == "hole" else "top right",
+                                 textfont=dict(color=INK, size=10), hoverinfo="skip", showlegend=False))
+    fig.update_xaxes(range=[0, W], visible=False, constrain="domain")
+    fig.update_yaxes(range=[H, 0], visible=False, scaleanchor="x", scaleratio=1, constrain="domain")
+    fig.update_layout(height=560, margin=dict(l=0, r=0, t=36, b=0), plot_bgcolor="white",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    return fig
+
+
+def render_drawing_review(info, image_bytes, key):
+    """Located features on the uploaded drawing + counts per pass."""
+    instances = info.get("instances") or {}
+    if not instances or not image_bytes:
+        return False
+    try:
+        from PIL import Image
+        import io as _io
+        from image_feature_extractor import prepare_image
+        img_format = "pdf" if (info.get("image_info") or {}).get("from_pdf") else None
+        prepared = prepare_image(image_bytes, img_format)
+        image = Image.open(_io.BytesIO(prepared["bytes"]))
+    except Exception:
+        return False
+    orig = (prepared["original_width"], prepared["original_height"])
+    # boxes are in original pixels; the prepared image may be smaller
+    sx, sy = prepared["width"] / orig[0], prepared["height"] / orig[1]
+    scaled = {f: [{**i, "box": [i["box"][0] * sx, i["box"][1] * sy, i["box"][2] * sx, i["box"][3] * sy]}
+                  for i in insts] for f, insts in instances.items()}
+    n_passes = max(info.get("passes_succeeded", 1), 1)
+
+    col_fig, col_tab = st.columns([2.3, 1])
+    with col_fig:
+        show_chart(make_drawing_overlay(image, scaled, (prepared["width"], prepared["height"]), n_passes),
+                   key=f"overlay_{key}")
+        st.caption("Solid outline: found in every reading pass. Dashed: found in one pass only — check it.")
+    with col_tab:
+        per_pass = {p["pass"]: p.get("counts") or {} for p in info.get("per_pass", []) if p.get("success")}
+        rows = []
+        for feat in INSTANCE_FEATURES:
+            if feat in instances or any(feat in c for c in per_pass.values()):
+                row = {"Feature": feat, "Count": len(instances.get(feat, []))}
+                for name, counts in per_pass.items():
+                    row[{"geometry": "Geom.", "annotation": "Annot."}.get(name, name)] = counts.get(feat, 0)
+                rows.append(row)
+        st.markdown("**Counts**")
+        st.caption("Count = merged result; Geom. / Annot. = what each reading pass found.")
+        st.dataframe(rows, width="stretch", hide_index=True)
+        model = info.get("model")
+        if model:
+            st.caption(f"Read by `{model}`. Counts merge boxes that overlap across passes.")
+    return True
+
+
 def render_fsm_trace(steps):
     res = validate_sequence(steps)
     st.markdown(pill(res["valid"], f"Final state {res['final_state']} · "
@@ -628,6 +731,11 @@ with st.sidebar:
                         src = "PDF page 1" if img_info.get("from_pdf") else "Image"
                         info_bits.append(f"{src} sent at {img_info['width']}×{img_info['height']} px "
                                          f"({img_info['size_kb']} KB)")
+                    if extraction_info.get("model"):
+                        info_bits.append(f"Model: `{extraction_info['model']}`")
+                    if extraction_info.get("counts"):
+                        info_bits.append("Located: " + ", ".join(
+                            f"{n} × {f}" for f, n in extraction_info["counts"].items()))
                     if extraction_info.get("cached"):
                         info_bits.append("Cached result (no API call)")
                     if extraction_info.get("notes"):
@@ -639,7 +747,9 @@ with st.sidebar:
                     evidence = extraction_info.get("evidence") or {}
                     if agreement and n_pass:
                         st.markdown(f"**Pass agreement** ({n_pass} passes: geometry + annotation, union)")
+                        counts = extraction_info.get("counts") or {}
                         st.dataframe([{"Feature": f,
+                                       "Count": str(counts[f]) if f in counts else "—",
                                        "Passes": f"{agreement.get(f, 0)}/{n_pass}",
                                        "Status": "Agreed" if agreement.get(f, 0) == n_pass else "Verify",
                                        "Evidence": " | ".join(evidence.get(f, []))}
@@ -731,10 +841,16 @@ if not run_btn:
     for col, t in zip(st.columns(len(tiles)), tiles):
         col.markdown(kpi_tile(*t), unsafe_allow_html=True)
 
+    _ex = st.session_state.get("extraction_result")
+    if (input_method == "Upload drawing" and _ex and _ex.get("success") and _ex.get("instances")):
+        st.markdown('<div class="section">Drawing review</div>', unsafe_allow_html=True)
+        render_drawing_review(_ex, st.session_state.get("uploaded_image_bytes"), "landing")
+
     st.markdown('<div class="section">How a plan is produced</div>', unsafe_allow_html=True)
     stages = [
         ("Read the drawing", "A vision model reads the drawing twice — geometry and annotations — "
-                             "and keeps the union, with per-feature evidence and the title block."),
+                             "and keeps the union, with per-feature evidence, the title block, and "
+                             "a located box for every hole, slot or pocket."),
         ("Build routes", "The dynamic route builder maps features to operations and groups them "
                          "by machine; the LLM planner proposes an additional route."),
         ("Validate", f"A finite-state machine checks every step against {len(PRECEDENCE_EDGES)} "
@@ -906,9 +1022,14 @@ with st.expander("Feature → operation mapping", icon=":material/account_tree:"
                   for f in features], width="stretch", hide_index=True)
 
 st.write("")
-tab_cost, tab_trade, tab_opt, tab_val = st.tabs([
+_ex = st.session_state.get("extraction_result")
+show_drawing_tab = bool(input_method == "Upload drawing" and _ex and _ex.get("success")
+                        and _ex.get("instances") and st.session_state.get("uploaded_image_bytes"))
+_tabs = st.tabs([
     ":material/schedule: Time & cost", ":material/scatter_plot: Trade-offs",
-    ":material/model_training: Optimizer", ":material/fact_check: Validation"])
+    ":material/model_training: Optimizer", ":material/fact_check: Validation"]
+    + ([":material/draw: Drawing"] if show_drawing_tab else []))
+tab_cost, tab_trade, tab_opt, tab_val = _tabs[:4]
 
 # ── Tab: time & cost ──────────────────────────────────────────
 with tab_cost:
@@ -1047,3 +1168,8 @@ with tab_val:
     st.dataframe(validation_rows, width="stretch", hide_index=True)
     st.markdown('<div class="section">FSM trace — selected route</div>', unsafe_allow_html=True)
     render_fsm_trace(best["steps"])
+
+
+if show_drawing_tab:
+    with _tabs[4]:
+        render_drawing_review(_ex, st.session_state.get("uploaded_image_bytes"), "results")
