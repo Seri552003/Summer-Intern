@@ -11,7 +11,9 @@
 #   - Pareto front 3D + 2D charts
 #   - NSGA-II convergence chart (hypervolume + best objectives per generation)
 #   - FSM state trace for the selected route
-#   - Per-feature multi-pass agreement for image-extracted features
+#   - Per-feature multi-pass agreement + evidence for image-extracted features
+#   - Drawing upload as PNG / JPG / PDF; material, tolerance and dimensions
+#     pre-filled from the drawing's title block (user can still change them)
 #   - Per-operation detail table
 
 import streamlit as st
@@ -356,8 +358,20 @@ with st.sidebar:
     st.markdown("### ⚙️ Part Configuration")
     st.markdown("---")
 
+    # Drawing se padhe gaye values (title block / dimensions) widgets banne se
+    # PEHLE session_state me daalne padte hain -- isliye extraction ke baad
+    # "pending_prefill" set karke rerun karte hain, aur yahan apply karte hain.
+    _prefill = st.session_state.pop("pending_prefill", None)
+    if _prefill:
+        for _k, _v in _prefill.items():
+            st.session_state[_k] = _v
+    for _k, _v in {"material_select": "Aluminum", "tolerance_select": "0.02mm",
+                   "dim_diameter": 25.0, "dim_length": 50.0,
+                   "dim_depth": 20.0, "dim_width": 20.0}.items():
+        st.session_state.setdefault(_k, _v)
+
     material = st.selectbox("🧱 Material",
-        ["Aluminum","Steel","Brass","Copper","Titanium","Plastic","Cast Iron"])
+        ["Aluminum","Steel","Brass","Copper","Titanium","Plastic","Cast Iron"], key="material_select")
 
     st.markdown("---")
 
@@ -376,8 +390,8 @@ with st.sidebar:
     extraction_info = None
 
     if True:
-        uploaded_image = st.file_uploader("Upload a 2D engineering drawing / sketch",
-            type=["png", "jpg", "jpeg"])
+        uploaded_image = st.file_uploader("Upload a 2D engineering drawing / sketch (PNG, JPG or PDF)",
+            type=["png", "jpg", "jpeg", "pdf"])
 
         if uploaded_image is not None:
             if st.button("🔍 Extract Features from Image", use_container_width=True):
@@ -390,6 +404,27 @@ with st.sidebar:
                 st.session_state["extraction_result"] = extraction_info
                 st.session_state["uploaded_image_bytes"] = img_bytes
                 st.session_state["confirmed_features"] = extraction_info["features"]
+                # Title block / dimensions -> sidebar inputs (next run applies them)
+                prefill, filled = {}, []
+                if extraction_info.get("success"):
+                    tb = extraction_info.get("title_block") or {}
+                    if tb.get("material"):
+                        prefill["material_select"] = tb["material"]
+                        filled.append(f"material {tb['material']}")
+                    if tb.get("tolerance"):
+                        prefill["tolerance_select"] = tb["tolerance"]
+                        filled.append(f"tolerance {tb['tolerance']}")
+                    dim_keys = {"diameter_mm": "dim_diameter", "length_mm": "dim_length",
+                                "depth_mm": "dim_depth", "width_mm": "dim_width"}
+                    for src, dst in dim_keys.items():
+                        val = (extraction_info.get("dimensions") or {}).get(src)
+                        if val:
+                            prefill[dst] = float(val)
+                            filled.append(f"{src.replace('_mm', '')} {val:g} mm")
+                st.session_state["prefilled_fields"] = filled
+                if prefill:
+                    st.session_state["pending_prefill"] = prefill
+                    st.rerun()
 
         # Show extraction result (persisted in session_state across reruns)
         if "extraction_result" in st.session_state:
@@ -398,16 +433,39 @@ with st.sidebar:
                 conf = extraction_info["confidence"]
                 conf_icon = "🟢" if conf == "high" else "🟡" if conf == "medium" else "🔴"
                 st.success(f"{conf_icon} Detected (confidence: {conf}): {', '.join(extraction_info['features']) or 'none'}")
+                st.caption("Confidence = how well the two reading passes agree"
+                           + (f" (the model itself said '{extraction_info['model_confidence']}')"
+                              if extraction_info.get("model_confidence") else "") + ".")
                 if extraction_info["notes"]:
                     st.caption(f"AI notes: {extraction_info['notes']}")
+                info_bits = []
+                if extraction_info.get("part_type"):
+                    info_bits.append(f"part type: **{extraction_info['part_type']}**")
+                img_info = extraction_info.get("image_info") or {}
+                if img_info:
+                    src = "PDF page 1" if img_info.get("from_pdf") else "image"
+                    info_bits.append(f"{src} sent at {img_info['width']}×{img_info['height']} px "
+                                     f"({img_info['size_kb']} KB)")
+                if extraction_info.get("cached"):
+                    info_bits.append("cached result (no API call)")
+                if info_bits:
+                    st.caption(" · ".join(info_bits))
+                if st.session_state.get("prefilled_fields"):
+                    st.info("📝 Filled in from the drawing: " + ", ".join(st.session_state["prefilled_fields"])
+                            + ". Check them below.")
+                for w in extraction_info.get("warnings", []):
+                    st.warning(f"⚠️ {w}")
                 agreement = extraction_info.get("sample_agreement") or {}
                 n_pass = extraction_info.get("passes_succeeded", 0)
+                evidence = extraction_info.get("evidence") or {}
                 if agreement and n_pass:
                     with st.expander(f"🔁 Multi-pass consensus ({n_pass} pass(es): geometry + annotation, union)"):
                         for f in extraction_info["features"]:
                             seen = agreement.get(f, 0)
                             tag = "✅ all passes" if seen == n_pass else "⚠️ one pass only — please verify"
                             st.markdown(f"- **{f}** — seen in {seen}/{n_pass} &nbsp; {tag}")
+                            for ev_line in evidence.get(f, []):
+                                st.caption(f"    ↳ {ev_line}")
                 if extraction_info["rejected_features"]:
                     st.warning(f"⚠️ Ignored unrecognized terms: {', '.join(extraction_info['rejected_features'])}")
                 if not extraction_info["features"]:
@@ -435,7 +493,7 @@ with st.sidebar:
         st.caption(" | ".join(parts))
 
     tolerance = st.selectbox("📏 Tolerance",
-        ["0.005mm","0.01mm","0.02mm","0.05mm","0.1mm","0.5mm"], index=2)
+        ["0.005mm","0.01mm","0.02mm","0.05mm","0.1mm","0.5mm"], key="tolerance_select")
 
     batch_size = st.slider("📦 Batch Size", 1, 10000, 500, step=10)
 
@@ -445,14 +503,14 @@ with st.sidebar:
         col_d1, col_d2 = st.columns(2)
         with col_d1:
             part_diameter = st.number_input("Diameter (mm)", min_value=1.0,
-                max_value=500.0, value=25.0, step=1.0)
+                max_value=500.0, step=1.0, key="dim_diameter")
             part_depth = st.number_input("Depth (mm)", min_value=1.0,
-                max_value=300.0, value=20.0, step=1.0)
+                max_value=300.0, step=1.0, key="dim_depth")
         with col_d2:
             part_length = st.number_input("Length (mm)", min_value=1.0,
-                max_value=1000.0, value=50.0, step=1.0)
+                max_value=1000.0, step=1.0, key="dim_length")
             part_width = st.number_input("Width (mm)", min_value=1.0,
-                max_value=500.0, value=20.0, step=1.0)
+                max_value=500.0, step=1.0, key="dim_width")
         dims = {"diameter": part_diameter, "length": part_length,
                 "depth": part_depth, "width": part_width}
         st.markdown("---")

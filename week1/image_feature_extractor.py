@@ -1,38 +1,47 @@
 # image_feature_extractor.py
 # Week 1 (extension) | LLM-CAPP Project
 #
-# 2D image (engineering sketch / drawing / photo) leke, Groq ke vision-capable
-# model (qwen/qwen3.8-27b) se manufacturing features extract karta hai.
+# 2D image (engineering drawing / CAD view / sketch photo / PDF) leke, Groq ke
+# vision-capable model (qwen/qwen3.8-27b) se manufacturing features, title-block
+# info (material, tolerance) aur main dimensions extract karta hai.
 #
-# Design principle (existing llm_planner.py se consistent):
-#   - Model ko sirf EXISTING feature vocabulary di jaati hai — koi naya
-#     naam invent nahi kar sakta.
-#   - Output feature_vocab.is_valid_feature() se validate hota hai — agar
-#     model kuch galat de, wo silently reject hota hai (drop, warning nahi crash).
-#   - "AI is verified, not trusted" — extraction ka result UI mein user ko
-#     confirm/edit karne ke liye dikhaya jaata hai, blindly pipeline mein
-#     aage nahi bhej diya jaata.
-#   - Run-to-run consistency: same image ko baar baar extract karne pe kabhi
-#     1-2 feature miss ho jaate the (LLM sampling variance + hidden
-#     reasoning token budget se). Fix: ab har extraction N=2 independent
-#     calls karta hai aur unke UNION ko final result maanta hai (self-
-#     consistency / ensemble pattern).
+# Pipeline:
+#   1. prepare_image()   -- PDF ka pehla page render, EXIF rotation fix,
+#                           transparency ko white pe flatten, lambi side
+#                           MAX_SIDE_PX tak chhota, payload size cap.
+#   2. Multi-pass consensus (N=2, union): "geometry" pass + "annotation" pass
+#      same image ko alag nazariye se padhte hain; har pass vocabulary se
+#      validate hota hai, final features = dono ka UNION.
+#   3. Har feature ke saath "evidence" (kis view / callout me dikha), part type
+#      (rotational / prismatic) consistency check, aur agreement-based
+#      confidence (model ki apni "high/low" pe bharosa nahi).
+#   4. Title block (material, tolerance) + dimensions normalize hote hain taaki
+#      dashboard unhe pre-fill kar sake -- user phir bhi confirm/edit karta hai.
+#   5. Same image dobara extract karne pe cache se result (quota bachta hai,
+#      result stable rehta hai).
+#
+# Design principle (llm_planner.py se consistent): "AI is verified, not
+# trusted" -- model sirf EXISTING vocabulary use kar sakta hai, galat naam
+# reject hote hain, aur result user ko confirm karne ke liye dikhaya jaata hai.
 
 import os
+import io
 import json
 import base64
+import hashlib
+import copy
 import re
-
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+
 from dotenv import load_dotenv
 from groq import Groq
-from feature_vocab import GEOMETRY_FEATURES, is_valid_feature
+from feature_vocab import GEOMETRY_FEATURES, is_valid_feature, get_machine_type
+from material_tokens import MATERIALS, TOLERANCE_CATEGORIES
 
 # .env dhoondne ke liye bare load_dotenv() bharosemand nahi tha -- wo current
-# working directory se search karta hai, aur agar Streamlit kisi aur folder
-# se start ho (ya kabhi CWD change ho), ye silently .env miss kar deta tha,
-# jisse "GROQ_API_KEY not configured" error baar baar wapas aata tha. Ab
-# explicitly dono jagah check karte hain jahan .env ho sakti hai.
+# working directory se search karta hai. Ab explicitly teeno jagah check karte hain.
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _CANDIDATE_ENV_PATHS = [
     os.path.join(_THIS_DIR, ".env"),                      # week1/.env
@@ -52,39 +61,60 @@ client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 VISION_MODEL = "qwen/qwen3.8-27b"   # same model family as llm_planner.py,
                                      # this one also accepts image input
 
-# NOTE: qwen/qwen3.8-27b is a dual-mode (thinking/non-thinking) model. By
-# default it can spend completion tokens on internal reasoning before
-# producing the final answer -- with a small token budget this consumes the
-# whole budget and leaves nothing for the actual JSON, which is the likely
-# cause of earlier "could not parse model response" failures. The
-# reasoning_effort="none" + reasoning_format="hidden" params below disable
-# that, response_format={"type": "json_object"} forces valid JSON, and the
-# larger max_completion_tokens gives room even if reasoning can't be fully
-# disabled. See https://console.groq.com/docs/reasoning for details.
+# NOTE: qwen/qwen3.8-27b is a dual-mode (thinking/non-thinking) model. Hidden
+# reasoning tokens count against max_completion_tokens; response_format forces
+# valid JSON. See https://console.groq.com/docs/reasoning for details.
 
-MAX_IMAGE_MB = 20   # Groq's documented per-image limit
+# Bumped whenever the prompt / output schema changes, so cached results from an
+# older prompt are never reused.
+PROMPT_VERSION = 2
+
+# ── Image preparation limits ─────────────────────────
+MAX_INPUT_MB = 50          # upload sanity cap (before preparation)
+MAX_SIDE_PX = 2048         # longest side sent to the model; text stays legible,
+                           # tokens and upload size stay small
+MIN_SIDE_PX = 300          # below this, small callouts are usually unreadable
+# Groq caps inline (base64) images well below its URL-image limit. 3 MB of
+# raw bytes is ~4 MB once base64-encoded, which keeps the request small.
+MAX_ENCODED_MB = 3.0
+
 # Extraction ek hi image ko 2 ALAG nazariye se padhta hai aur dono ka UNION leta hai:
 #   "geometry"   -> shapes/views (circles, cutouts, steps, tapers ...)
 #   "annotation" -> text callouts, symbols, notes, title block (M10, R5, C1, 45 deg ...)
-# Pehle same prompt 2 baar temperature=0 pe chalta tha -- dono ka jawab lagbhag
-# identical aata tha, isliye union se koi extra feature nahi milta tha.
 EXTRACTION_PASSES = ["geometry", "annotation"]
 
-# Thinking mode off ("none") hone se dense drawings mein features miss ho jaate
-# the. "low" thoda sochne deta hai (recall behtar). Latency/token quota zyada
-# lagta hai -- agar quota ki dikkat ho ya response khaali aaye to "none" kar do.
+# Passes ko parallel chalana latency lagbhag aadhi karta hai, lekin free tier
+# pe ek saath 2 requests tokens-per-minute limit jaldi hit karti hain.
+# Isliye default sequential; paid tier pe True kar do.
+PARALLEL_PASSES = False
+
+# Thinking mode "low": thoda sochne deta hai (recall behtar). Quota ki
+# dikkat ho to "none" kar do.
 REASONING_EFFORT = "low"
 MAX_COMPLETION_TOKENS = 4000   # thinking ke liye extra jagah (JSON chhota hi hota hai)
 
-# Groq's free ("on_demand") tier caps OUTPUT tokens per minute (1000 for this
-# model at the time of writing), and counts the requested max_completion_tokens
-# plus hidden reasoning tokens. A 429 "rate_limit_exceeded" therefore means the
-# default settings above are too big for the account's tier. On a 429 we retry
-# with this smaller budget (reasoning off; the JSON answer itself is ~200 tokens),
-# and once more after a pause. Paid tiers never hit this path.
+# Groq's free ("on_demand") tier caps OUTPUT tokens per minute and counts the
+# requested max_completion_tokens plus hidden reasoning tokens. On a 429 we
+# retry with this smaller budget (reasoning off), and once more after a pause.
 LOW_QUOTA_REASONING = "none"
-LOW_QUOTA_MAX_TOKENS = 450
+LOW_QUOTA_MAX_TOKENS = 600
 RATE_LIMIT_PAUSE_S = 20
+
+CACHE_SIZE = 32
+
+# Dashboard ke dropdown / number inputs ki valid ranges -- extracted values
+# inke bahar ho to discard (None) kar dete hain.
+TOLERANCE_OPTIONS = list(TOLERANCE_CATEGORIES)          # ["0.005mm", ..., "0.5mm"]
+DIMENSION_RANGES = {
+    "diameter_mm": (1.0, 500.0),
+    "length_mm": (1.0, 1000.0),
+    "width_mm": (1.0, 500.0),
+    "depth_mm": (1.0, 300.0),
+}
+
+# Prismatic part (block / plate / bracket) pe ye features physically nahi bante
+# (sirf lathe pe round stock ke liye hain) -- consistency check inhe flag karta hai.
+LATHE_ONLY_FEATURES = [f for f in GEOMETRY_FEATURES if get_machine_type(f) == "Lathe"]
 
 
 def _is_rate_limit(err) -> bool:
@@ -156,17 +186,149 @@ RULES:
    plausible from the drawing, include it.
 3. Go through the feature list above one by one before answering; do not stop
    after the first few.
-   First decide what kind of part it is. If it is a block, plate or bracket
-   (prismatic, made by milling), do NOT report the lathe-only features Turning,
-   Step, Taper, Groove, Knurl, Bore, Parting_Off, Undercut, Contour_Turn or
-   Eccentric; use Shoulder, Inclined_Face, Boss, Rib
-   and Slot for such shapes instead.
-4. If the image is unclear or low-resolution, still answer but set
+4. First decide what kind of part it is: "rotational" (shaft, pin, bushing,
+   disc, made mainly on a lathe) or "prismatic" (block, plate, bracket, made
+   by milling). For a prismatic part do NOT report the lathe-only features
+   Turning, Step, Taper, Groove, Knurl, Bore, Parting_Off, Undercut,
+   Contour_Turn or Eccentric; use Shoulder, Inclined_Face, Boss, Rib and Slot
+   for such shapes instead.
+5. For every feature give SHORT evidence (max 8 words): the view or callout
+   where you saw it, e.g. "4x circles in top view" or "note M10x1.5".
+6. Read the title block / notes if present: material and general tolerance.
+   Read the main overall dimensions if they are written. Use null for anything
+   not shown. Never guess numbers that are not written in the drawing.
+7. If the image is unclear or low-resolution, still answer but set
    "confidence" to "low".
-5. Output ONLY a JSON object in exactly this format, nothing else:
-   {{"features": ["Hole", "Thread", ...], "confidence": "high/medium/low",
+8. Output ONLY a JSON object in exactly this format, nothing else:
+   {{"part_type": "rotational" or "prismatic",
+     "features": [{{"name": "Hole", "evidence": "4x circles in top view"}}, ...],
+     "title_block": {{"material": "Steel" or null, "tolerance": "0.02mm" or null}},
+     "dimensions": {{"diameter_mm": number or null, "length_mm": number or null,
+                    "width_mm": number or null, "depth_mm": number or null}},
+     "confidence": "high/medium/low",
      "notes": "ONE short sentence, max 20 words"}}
 """
+
+
+# ═══════════════════════════════════════════════════
+# 1. IMAGE PREPARATION
+# ═══════════════════════════════════════════════════
+
+class ImagePreparationError(ValueError):
+    """Upload padha / render nahi ho saka."""
+
+
+def _is_pdf(image_bytes: bytes, image_format: str = None) -> bool:
+    return image_bytes[:5] == b"%PDF-" or (image_format or "").lower() == "pdf"
+
+
+def _render_pdf_first_page(pdf_bytes: bytes):
+    """PDF ka pehla page PIL image me render karo (lambi side ~MAX_SIDE_PX)."""
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as e:
+        raise ImagePreparationError("PDF support needs the 'pypdfium2' package (pip install pypdfium2).") from e
+    try:
+        pdf = pdfium.PdfDocument(pdf_bytes)
+        n_pages = len(pdf)
+        if n_pages == 0:
+            raise ImagePreparationError("The PDF has no pages.")
+        page = pdf[0]
+        w_pt, h_pt = page.get_size()
+        scale = MAX_SIDE_PX / max(w_pt, h_pt, 1)
+        img = page.render(scale=scale).to_pil()
+        return img, n_pages
+    except ImagePreparationError:
+        raise
+    except Exception as e:
+        raise ImagePreparationError(f"Could not read the PDF: {e}") from e
+
+
+def prepare_image(image_bytes: bytes, image_format: str = None) -> dict:
+    """
+    Upload ko model ke liye taiyaar karo:
+      - PDF -> pehla page render
+      - EXIF orientation fix (phone photos)
+      - transparency (RGBA / LA / palette) ko WHITE background pe flatten --
+        warna transparent area kai decoders me kaala dikhta hai aur black
+        lines gayab ho jaati hain
+      - lambi side > MAX_SIDE_PX ho to chhota (LANCZOS)
+      - PNG encode; MAX_ENCODED_MB se bada ho to JPEG (quality 90 -> 60),
+        phir bhi bada ho to aur chhota
+    Returns {"bytes", "format", "width", "height", "original_width",
+             "original_height", "resized", "from_pdf", "pdf_pages",
+             "size_kb", "warnings"}.
+    Raises ImagePreparationError agar file padhi na ja sake.
+    """
+    from PIL import Image, ImageOps
+
+    if not image_bytes:
+        raise ImagePreparationError("Empty file.")
+    if len(image_bytes) > MAX_INPUT_MB * 1024 * 1024:
+        raise ImagePreparationError(
+            f"File too large ({len(image_bytes) / 1048576:.1f} MB) — limit is {MAX_INPUT_MB} MB.")
+
+    warnings = []
+    from_pdf, pdf_pages = False, 0
+    if _is_pdf(image_bytes, image_format):
+        img, pdf_pages = _render_pdf_first_page(image_bytes)
+        from_pdf = True
+        if pdf_pages > 1:
+            warnings.append(f"PDF has {pdf_pages} pages — only the first page was analysed.")
+    else:
+        try:
+            img = Image.open(io.BytesIO(image_bytes))
+            img.load()
+        except Exception as e:
+            raise ImagePreparationError(f"Could not read the image: {e}") from e
+        img = ImageOps.exif_transpose(img)
+
+    orig_w, orig_h = img.size
+
+    # transparency -> white
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.split()[-1])
+        img = bg
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
+
+    resized = False
+    if max(img.size) > MAX_SIDE_PX:
+        img.thumbnail((MAX_SIDE_PX, MAX_SIDE_PX), Image.LANCZOS)
+        resized = True
+    if max(img.size) < MIN_SIDE_PX:
+        warnings.append(f"Image is very small ({img.size[0]}x{img.size[1]} px) — "
+                        "small callouts may be unreadable; upload a larger scan if possible.")
+
+    limit = int(MAX_ENCODED_MB * 1024 * 1024)
+
+    def encode(im, fmt, **kw):
+        buf = io.BytesIO()
+        im.save(buf, format=fmt, **kw)
+        return buf.getvalue()
+
+    data, fmt = encode(img, "PNG", optimize=True), "png"
+    quality = 90
+    while len(data) > limit:
+        if quality >= 60:
+            data, fmt = encode(img, "JPEG", quality=quality), "jpeg"
+            quality -= 10
+        else:
+            img.thumbnail((int(max(img.size) * 0.75),) * 2, Image.LANCZOS)
+            resized = True
+            data, fmt = encode(img, "JPEG", quality=70), "jpeg"
+            if max(img.size) < MIN_SIDE_PX:
+                raise ImagePreparationError("Could not shrink the image under the upload limit.")
+
+    return {
+        "bytes": data, "format": fmt,
+        "width": img.size[0], "height": img.size[1],
+        "original_width": orig_w, "original_height": orig_h,
+        "resized": resized, "from_pdf": from_pdf, "pdf_pages": pdf_pages,
+        "size_kb": round(len(data) / 1024, 1), "warnings": warnings,
+    }
 
 
 def _encode_image(image_bytes: bytes) -> str:
@@ -174,10 +336,106 @@ def _encode_image(image_bytes: bytes) -> str:
     return base64.b64encode(image_bytes).decode("utf-8")
 
 
+# ═══════════════════════════════════════════════════
+# 2. NORMALIZATION (model output -> vocabulary / dashboard values)
+# ═══════════════════════════════════════════════════
+
+def _norm_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+_FEATURE_LOOKUP = {_norm_key(f): f for f in GEOMETRY_FEATURES}
+
+
+def canonical_feature(name) -> str:
+    """'gear teeth' / 'GEAR-TEETH' / 'Gear_Teeth' -> 'Gear_Teeth'; unknown -> None."""
+    if not isinstance(name, str):
+        return None
+    if is_valid_feature(name):
+        return name
+    return _FEATURE_LOOKUP.get(_norm_key(name))
+
+
+_MATERIAL_SYNONYMS = [
+    ("Cast Iron", ["cast iron", "castiron", "grey iron", "gray iron", "ductile iron", "fg260", "fg 260",
+                   "gg25", "en-gjl", "sg iron"]),
+    ("Aluminum", ["aluminium", "aluminum", "alum", "al6061", "al 6061", "6061", "7075", "al7075",
+                  "al2024", "2024-t3", "lm6", "al alloy"]),
+    ("Titanium", ["titanium", "ti-6al-4v", "ti6al4v", "grade 5 ti", "ti gr"]),
+    ("Brass", ["brass", "cuzn", "c360", "cz121"]),
+    ("Copper", ["copper", "c101", "c110", "etp cu"]),
+    ("Plastic", ["plastic", "abs", "pom", "delrin", "acetal", "nylon", "ptfe", "peek", "uhmw", "polymer"]),
+    ("Steel", ["steel", "stainless", "ss304", "ss316", "aisi", "en8", "en19", "en24", "c45", "ms ",
+               "mild steel", "4140", "1045"]),
+]
+
+
+def normalize_material(text):
+    """Title-block material text -> one of the 7 system materials, ya None."""
+    if not text or not isinstance(text, str):
+        return None
+    for m in MATERIALS:
+        if text.strip().lower() == m.lower():
+            return m
+    low = f" {text.lower()} "
+    for material, keys in _MATERIAL_SYNONYMS:
+        if any(k in low for k in keys):
+            return material
+    return None
+
+
+def normalize_tolerance(text):
+    """'±0.02', '+/- 0.05 mm', '0.02mm', 0.1 -> nearest dashboard option, ya None."""
+    if text is None:
+        return None
+    if isinstance(text, (int, float)):
+        value = float(text)
+    else:
+        m = re.search(r"(\d*\.\d+|\d+)", str(text))
+        if not m:
+            return None
+        value = float(m.group(1))
+        if "µm" in str(text) or "um" in str(text).lower().replace("mm", ""):
+            value /= 1000.0
+    if value <= 0 or value > 5:
+        return None
+    import math
+    options = [(o, float(o.replace("mm", ""))) for o in TOLERANCE_OPTIONS]
+    return min(options, key=lambda o: abs(math.log(value) - math.log(o[1])))[0]
+
+
+def normalize_dimensions(dims) -> dict:
+    """Model ke dimensions ko float me lao; range se bahar / galat -> None."""
+    out = {k: None for k in DIMENSION_RANGES}
+    if not isinstance(dims, dict):
+        return out
+    for key, (lo, hi) in DIMENSION_RANGES.items():
+        v = dims.get(key)
+        if isinstance(v, str):
+            m = re.search(r"(\d*\.\d+|\d+)", v)
+            v = float(m.group(1)) if m else None
+        if isinstance(v, (int, float)) and lo <= float(v) <= hi:
+            out[key] = round(float(v), 2)
+    return out
+
+
+def _normalize_part_type(text):
+    t = str(text or "").lower()
+    if "rot" in t or "turn" in t or "shaft" in t or "cylind" in t:
+        return "rotational"
+    if "prism" in t or "block" in t or "plate" in t or "mill" in t:
+        return "prismatic"
+    return None
+
+
+# ═══════════════════════════════════════════════════
+# 3. ONE PASS (one API call)
+# ═══════════════════════════════════════════════════
+
 def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, focus_text: str) -> dict:
     """Ek single Groq API call karke parse + validate karta hai. Internal
-    helper -- extract_features_from_image() isse N baar call karke union
-    leta hai consistency ke liye."""
+    helper -- extract_features_from_image() isse har pass ke liye call karke
+    union leta hai."""
     prompt_text = VISION_SYSTEM_PROMPT.format(feature_guide=feature_guide_str, focus=focus_text)
 
     def _call(reasoning_effort, max_tokens):
@@ -222,22 +480,34 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
                         f"Details: {e}")
                 if n == len(attempts) - 2:
                     time.sleep(RATE_LIMIT_PAUSE_S)
-        raw = response.choices[0].message.content.strip()
+        raw = (response.choices[0].message.content or "").strip()
         parsed = _parse_response(raw)
 
-        valid_features = []
-        rejected = []
-        for f in parsed.get("features", []):
-            if is_valid_feature(f):
-                if f not in valid_features:
-                    valid_features.append(f)
+        valid_features, rejected, evidence = [], [], {}
+        for item in parsed.get("features", []) or []:
+            if isinstance(item, dict):
+                name, ev = item.get("name"), item.get("evidence")
             else:
-                rejected.append(f)
+                name, ev = item, None
+            canon = canonical_feature(name)
+            if canon:
+                if canon not in valid_features:
+                    valid_features.append(canon)
+                if ev and canon not in evidence:
+                    evidence[canon] = str(ev).strip()[:120]
+            elif name:
+                rejected.append(str(name))
 
+        title = parsed.get("title_block") if isinstance(parsed.get("title_block"), dict) else {}
         return {
             "success": True,
             "features": valid_features,
             "rejected_features": rejected,
+            "evidence": evidence,
+            "part_type": _normalize_part_type(parsed.get("part_type")),
+            "material_raw": title.get("material"),
+            "tolerance_raw": title.get("tolerance"),
+            "dimensions": normalize_dimensions(parsed.get("dimensions")),
             "confidence": parsed.get("confidence", "medium"),
             "notes": parsed.get("notes", ""),
             "raw_response": raw,
@@ -250,98 +520,229 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
         }
 
 
-def extract_features_from_image(image_bytes: bytes, image_format: str = "png") -> dict:
+# ═══════════════════════════════════════════════════
+# 4. CONSENSUS (merge passes)
+# ═══════════════════════════════════════════════════
+
+_CONF_RANK = {"high": 3, "medium": 2, "low": 1, None: 0}
+
+
+def agreement_confidence(union: list, agreement: dict, passes_succeeded: int,
+                         passes_requested: int, model_confidences: list) -> str:
     """
-    Main entry point. 2D image (raw bytes) leke Groq vision model se
-    manufacturing features extract karta hai.
+    Confidence passes ke AGREEMENT se nikalta hai, model ki self-reported
+    "high" se nahi:
+      ratio = (features jo har pass me mile) / (union me total features)
+      high   : ratio >= 0.75 aur saare passes chale
+      medium : ratio >= 0.4
+      low    : baaki, ya kuch bhi detect nahi hua
+    Agar koi pass fail hua ya kisi pass ne khud "low" kaha -> max "medium".
+    """
+    if not union or passes_succeeded == 0:
+        return "low"
+    ratio = sum(1 for f in union if agreement.get(f, 0) >= passes_succeeded) / len(union)
+    level = "high" if ratio >= 0.75 else "medium" if ratio >= 0.4 else "low"
+    capped = passes_succeeded < passes_requested or "low" in model_confidences
+    if capped and level == "high":
+        level = "medium"
+    return level
 
-    Recall ke liye EXTRACTION_PASSES (geometry + annotation) alag-alag padhta hai aur
-    unke valid features ka UNION final result hota hai -- ek call kisi
-    feature ko miss kare (sampling variance ya truncation ki wajah se) to
-    doosri call usually usse pakad leti hai, isliye same image baar baar
-    extract karne pe result stabilize ho jaata hai.
 
-    Returns:
+def _first(values):
+    for v in values:
+        if v not in (None, "", "null"):
+            return v
+    return None
+
+
+def merge_passes(samples: list, pass_names: list) -> dict:
+    """Successful passes ka union + evidence + title block + consistency checks."""
+    successful = [(n, s) for n, s in zip(pass_names, samples) if s["success"]]
+    union, rejected, agreement, evidence = [], [], {}, {}
+    for name, s in successful:
+        for f in s["features"]:
+            agreement[f] = agreement.get(f, 0) + 1
+            if f not in union:
+                union.append(f)
+            ev = s.get("evidence", {}).get(f)
+            if ev:
+                evidence.setdefault(f, []).append(f"{name}: {ev}")
+        for f in s["rejected_features"]:
+            if f not in rejected:
+                rejected.append(f)
+
+    n_ok = len(successful)
+    model_confs = [s["confidence"] for _n, s in successful]
+
+    # annotation pass title block / dimensions padhne ke liye zyada bharosemand hai
+    ordered = sorted(successful, key=lambda ns: 0 if ns[0] == "annotation" else 1)
+    raw_material = _first([s.get("material_raw") for _n, s in ordered])
+    raw_tolerance = _first([s.get("tolerance_raw") for _n, s in ordered])
+    dims = {k: _first([(s.get("dimensions") or {}).get(k) for _n, s in ordered])
+            for k in DIMENSION_RANGES}
+
+    warnings = []
+    part_types = [s.get("part_type") for _n, s in successful if s.get("part_type")]
+    if part_types and all(p == part_types[0] for p in part_types):
+        part_type = part_types[0]
+    elif part_types:
+        part_type = "uncertain"
+        warnings.append("The passes disagree on whether the part is rotational or prismatic — "
+                        "check the lathe/milling features carefully.")
+    else:
+        part_type = None
+    if part_type == "prismatic":
+        odd = [f for f in union if f in LATHE_ONLY_FEATURES]
+        if odd:
+            warnings.append(f"The part looks prismatic (block/plate), but {', '.join(odd)} "
+                            f"{'is a lathe-only feature' if len(odd) == 1 else 'are lathe-only features'} "
+                            "— remove unless the part really has turned sections.")
+    for name, s in zip(pass_names, samples):
+        if not s["success"]:
+            warnings.append(f"The {name} pass failed ({s.get('error', 'unknown error')}); "
+                            "result is based on the remaining pass(es).")
+
+    notes = successful[-1][1]["notes"] if successful else ""
+    if n_ok > 1 and any(agreement[f] < n_ok for f in union):
+        notes += f" (combined from {n_ok} passes; not every feature was seen in every pass)"
+
+    return {
+        "features": union,
+        "rejected_features": rejected,
+        "sample_agreement": agreement,
+        "unanimous_features": [f for f in union if agreement[f] == n_ok],
+        "partial_features": [f for f in union if agreement[f] < n_ok],
+        "evidence": evidence,
+        "part_type": part_type,
+        "title_block": {
+            "material": normalize_material(raw_material),
+            "tolerance": normalize_tolerance(raw_tolerance),
+            "material_raw": raw_material,
+            "tolerance_raw": raw_tolerance,
+        },
+        "dimensions": dims,
+        "warnings": warnings,
+        "confidence": agreement_confidence(union, agreement, n_ok, len(pass_names), model_confs),
+        "model_confidence": max(model_confs, key=lambda c: _CONF_RANK.get(c, 0)) if model_confs else None,
+        "notes": notes,
+        "passes_succeeded": n_ok,
+    }
+
+
+# ═══════════════════════════════════════════════════
+# 5. MAIN ENTRY POINT
+# ═══════════════════════════════════════════════════
+
+_CACHE = OrderedDict()
+
+
+def clear_cache():
+    _CACHE.clear()
+
+
+def _failure(msg: str, **extra) -> dict:
+    out = {"success": False, "features": [], "rejected_features": [],
+           "confidence": None, "notes": "", "error": msg}
+    out.update(extra)
+    return out
+
+
+def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
+                                passes: list = None, parallel: bool = None,
+                                use_cache: bool = True) -> dict:
+    """
+    Main entry point. Drawing (PNG / JPG / PDF bytes) leke features, title
+    block aur dimensions extract karta hai.
+
+    passes   : default EXTRACTION_PASSES (["geometry", "annotation"]); evaluation
+               ke liye sirf ek pass bhi diya ja sakta hai.
+    parallel : passes ek saath chalao (default PARALLEL_PASSES).
+    use_cache: same prepared image + same passes -> cached result.
+
+    Returns (success case):
         {
-            "success": bool,
-            "features": [...],       # validated, union across all samples
-            "rejected_features": [...],  # union of out-of-vocabulary terms seen
-            "confidence": "high"/"medium"/"low",
-            "notes": "...",
-            "raw_response": "...",   # from the last successful sample
-            "sample_agreement": {feature: count, ...}  # har feature kitne
-                                                          # samples mein dikha
-            "unanimous_features": [...],  # har successful pass me mila
-            "partial_features": [...],    # sirf kuch passes me mila -> user verify kare
-            "passes_succeeded": int,      # N=2 me se kitne passes chale
+            "success": True,
+            "features": [...],             # validated, union across passes
+            "rejected_features": [...],    # out-of-vocabulary terms (dropped)
+            "confidence": "high/medium/low",   # agreement-based
+            "model_confidence": "...",     # best self-reported by the model
+            "sample_agreement": {feature: passes_seen},
+            "unanimous_features": [...],   # seen in every successful pass
+            "partial_features": [...],     # seen in only some -> user verifies
+            "evidence": {feature: ["geometry: 4x circles in top view", ...]},
+            "part_type": "rotational/prismatic/uncertain/None",
+            "title_block": {"material": "Steel"/None, "tolerance": "0.02mm"/None,
+                            "material_raw": ..., "tolerance_raw": ...},
+            "dimensions": {"diameter_mm": ..., "length_mm": ..., "width_mm": ..., "depth_mm": ...},
+            "warnings": [...],             # consistency / preparation notes
+            "per_pass": [{"pass", "success", "features"}, ...],
+            "image_info": {...},           # what was actually sent
+            "passes_requested": int, "passes_succeeded": int,
+            "consensus_mode": "union", "cached": bool, "notes": "...", "raw_response": "...",
         }
     """
     if client is None:
-        return {
-            "success": False, "features": [], "rejected_features": [],
-            "confidence": None, "notes": "",
-            "error": "GROQ_API_KEY not configured.",
-        }
+        return _failure("GROQ_API_KEY not configured.")
 
-    size_mb = len(image_bytes) / (1024 * 1024)
-    if size_mb > MAX_IMAGE_MB:
-        return {
-            "success": False, "features": [], "rejected_features": [],
-            "confidence": None, "notes": "",
-            "error": f"Image too large ({size_mb:.1f}MB) — Groq limit is {MAX_IMAGE_MB}MB.",
-        }
+    pass_names = list(passes or EXTRACTION_PASSES)
+    unknown = [p for p in pass_names if p not in PASS_FOCUS]
+    if unknown:
+        return _failure(f"Unknown extraction pass(es): {unknown}")
 
-    b64_image = _encode_image(image_bytes)
+    try:
+        prepared = prepare_image(image_bytes, image_format)
+    except ImagePreparationError as e:
+        return _failure(str(e))
+
+    key = (hashlib.sha256(prepared["bytes"]).hexdigest(), PROMPT_VERSION, VISION_MODEL, tuple(pass_names))
+    if use_cache and key in _CACHE:
+        _CACHE.move_to_end(key)
+        cached = copy.deepcopy(_CACHE[key])
+        cached["cached"] = True
+        return cached
+
+    b64_image = _encode_image(prepared["bytes"])
     feature_guide_str = "\n".join(
         f"- {f}: {FEATURE_GUIDE.get(f, 'no description')}" for f in GEOMETRY_FEATURES
     )
 
-    samples = [
-        _extract_single(b64_image, image_format, feature_guide_str, PASS_FOCUS[p])
-        for p in EXTRACTION_PASSES
-    ]
+    def run(p):
+        return _extract_single(b64_image, prepared["format"], feature_guide_str, PASS_FOCUS[p])
 
-    successful = [s for s in samples if s["success"]]
-    if not successful:
-        return samples[0]
+    use_parallel = PARALLEL_PASSES if parallel is None else parallel
+    if use_parallel and len(pass_names) > 1:
+        with ThreadPoolExecutor(max_workers=len(pass_names)) as pool:
+            samples = list(pool.map(run, pass_names))
+    else:
+        samples = [run(p) for p in pass_names]
 
-    union_features = []
-    union_rejected = []
-    agreement = {}
-    confidences = []
-    for s in successful:
-        for f in s["features"]:
-            agreement[f] = agreement.get(f, 0) + 1
-            if f not in union_features:
-                union_features.append(f)
-        for f in s["rejected_features"]:
-            if f not in union_rejected:
-                union_rejected.append(f)
-        confidences.append(s["confidence"])
+    image_info = {k: v for k, v in prepared.items() if k != "bytes"}
+    per_pass = [{"pass": n, "success": s["success"], "features": s["features"],
+                 "error": s.get("error")} for n, s in zip(pass_names, samples)]
 
-    conf_rank = {"high": 3, "medium": 2, "low": 1, None: 0}
-    best_confidence = max(confidences, key=lambda c: conf_rank.get(c, 0)) if confidences else "low"
+    if not any(s["success"] for s in samples):
+        return _failure(samples[0].get("error", "All extraction passes failed."),
+                        per_pass=per_pass, image_info=image_info)
 
-    combined_notes = successful[-1]["notes"]
-    if len(successful) > 1 and any(agreement[f] < len(successful) for f in union_features):
-        combined_notes += f" (combined from {len(successful)} passes; not every feature was seen in every pass)"
+    merged = merge_passes(samples, pass_names)
+    merged["warnings"] = prepared["warnings"] + merged["warnings"]
+    last_ok = [s for s in samples if s["success"]][-1]
 
-    return {
+    result = {
         "success": True,
-        "features": union_features,
-        "rejected_features": union_rejected,
-        "confidence": best_confidence,
-        "notes": combined_notes,
-        "raw_response": successful[-1]["raw_response"],
-        "sample_agreement": agreement,
-        # Consensus summary — UI isse "har pass me dikha" vs "sirf ek pass me
-        # dikha (verify karo)" alag dikhata hai
+        **merged,
+        "raw_response": last_ok["raw_response"],
         "consensus_mode": "union",
-        "passes_requested": len(EXTRACTION_PASSES),
-        "passes_succeeded": len(successful),
-        "unanimous_features": [f for f in union_features if agreement[f] == len(successful)],
-        "partial_features": [f for f in union_features if agreement[f] < len(successful)],
+        "passes_requested": len(pass_names),
+        "per_pass": per_pass,
+        "image_info": image_info,
+        "cached": False,
     }
+    if use_cache:
+        _CACHE[key] = copy.deepcopy(result)
+        while len(_CACHE) > CACHE_SIZE:
+            _CACHE.popitem(last=False)
+    return result
 
 
 def _parse_response(raw_response: str) -> dict:
@@ -387,31 +788,32 @@ def _parse_response(raw_response: str) -> dict:
 # SELF-TEST
 # ═══════════════════════════════════════════════════
 if __name__ == "__main__":
+    import sys
+
+    default_img = os.path.join(_THIS_DIR, "..", "sample_drawings", "flange_plate.png")
+    path = sys.argv[1] if len(sys.argv) > 1 else default_img
     print("=== Image Feature Extractor — Self Test ===\n")
 
-    if not GROQ_API_KEY:
-        print("⚠️  GROQ_API_KEY not set — cannot run live test.")
-        print("    (Module structure and validation logic can still be reviewed.)")
-    else:
-        test_image_path = "test_part_sketch.png"
-        if os.path.exists(test_image_path):
-            with open(test_image_path, "rb") as f:
-                img_bytes = f.read()
-            result = extract_features_from_image(img_bytes)
-            print(f"Success     : {result['success']}")
-            print(f"Features    : {result['features']}")
-            print(f"Rejected    : {result['rejected_features']}")
-            print(f"Confidence  : {result['confidence']}")
-            print(f"Notes       : {result['notes']}")
-            if "sample_agreement" in result:
-                print(f"Agreement   : {result['sample_agreement']}")
-        else:
-            print(f"No test image found at '{test_image_path}' — place one there to test live.")
+    with open(path, "rb") as fh:
+        raw_bytes = fh.read()
+    prep = prepare_image(raw_bytes, os.path.splitext(path)[1].lstrip("."))
+    print(f"Prepared    : {prep['original_width']}x{prep['original_height']} -> "
+          f"{prep['width']}x{prep['height']} {prep['format']}, {prep['size_kb']} KB")
 
-    print("\n=== Validation Layer Test (no API needed) ===")
-    mock_parsed = {"features": ["Hole", "Thread", "FakeFeatureXYZ", "Slot"], "confidence": "high"}
-    valid = [f for f in mock_parsed["features"] if is_valid_feature(f)]
-    rejected = [f for f in mock_parsed["features"] if not is_valid_feature(f)]
-    print(f"Input       : {mock_parsed['features']}")
-    print(f"Valid       : {valid}")
-    print(f"Rejected    : {rejected}  (correctly filtered out)")
+    if not GROQ_API_KEY:
+        print("⚠️  GROQ_API_KEY not set — skipping the live API call.")
+    else:
+        result = extract_features_from_image(raw_bytes, os.path.splitext(path)[1].lstrip("."))
+        if not result["success"]:
+            print(f"Error       : {result['error']}")
+        else:
+            print(f"Features    : {result['features']}")
+            print(f"Agreement   : {result['sample_agreement']}")
+            print(f"Part type   : {result['part_type']}")
+            print(f"Title block : {result['title_block']}")
+            print(f"Dimensions  : {result['dimensions']}")
+            print(f"Confidence  : {result['confidence']} (model said {result['model_confidence']})")
+            for f, ev in result["evidence"].items():
+                print(f"  {f:<14} {' | '.join(ev)}")
+            for w in result["warnings"]:
+                print(f"  ⚠️  {w}")

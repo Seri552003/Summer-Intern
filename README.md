@@ -9,7 +9,7 @@ Department of Mechanical Engineering, IIT Kharagpur · Supervised by Prof. Sankh
 
 ## 📌 Project Status
 
-**Weeks 1–6 Complete** | 92/92 Tests Passing | 200/200 Parts Planned | Interactive UI Live
+**Weeks 1–6 Complete** | 146/146 Tests Passing | 200/200 Parts Planned | Interactive UI Live
 
 | Week   | Module                                                  | Status      |
 | ------ | -------------------------------------------------------- | ----------- |
@@ -94,16 +94,43 @@ An **LLM Planner** (Qwen3.8-27B via Groq) runs alongside the Route Builder as an
 
 ## 🖼️ Image-Based Feature Extraction
 
-The most distinctive user-facing feature of the system: instead of manually selecting operations from a dropdown, the user uploads a 2D engineering drawing (PNG, JPG, or sketch photo) and the system extracts machining features automatically.
+The most distinctive user-facing feature of the system: instead of manually selecting operations from a dropdown, the user uploads a 2D engineering drawing (PNG, JPG, PDF or sketch photo) and the system extracts machining features automatically.
 
 ### How It Works
 
-1. The uploaded image is sent to **Qwen3.8-27B Vision** (via Groq API) with a structured prompt listing all 36 valid feature names and asking the model to identify which are present.
-2. **Multi-pass consensus sampling (N = 2, union):** the same image is read twice with different focus — a *geometry* pass (views, outlines, hidden lines) and an *annotation* pass (callouts such as Ø, R, M10, 1×45°, notes). Each pass is validated on its own, and the final list is the **union** of both, so a feature missed by one pass is usually caught by the other. This stabilises run-to-run results.
-3. Each pass returns structured JSON (features, confidence, notes). Output is validated against the feature vocabulary — unrecognized terms are rejected and shown to the user separately.
-4. The result records **per-feature agreement** (seen in 2/2 or 1/2 passes). The dashboard marks 1/2 features "please verify".
-5. Detected features are pre-filled into a **confirmation multiselect** — the user can add, remove, or correct before running the pipeline.
-6. Groq free-tier rate limits (HTTP 429) are handled automatically by retrying with a smaller token budget.
+1. **Image preparation** (`prepare_image`): a PDF's first page is rendered; phone-photo rotation is corrected; transparent backgrounds are flattened onto white; the image is downscaled so its longest side is at most 2048 px and re-encoded (PNG, falling back to JPEG) to stay under a 3 MB payload. Very small images get a warning.
+2. The prepared image is sent to **Qwen3.8-27B Vision** (via Groq API) with a structured prompt listing all 36 valid feature names and how each usually appears in a drawing.
+3. **Multi-pass consensus sampling (N = 2, union):** the same image is read twice with different focus — a *geometry* pass (views, outlines, hidden lines) and an *annotation* pass (callouts such as Ø, R, M10, 1×45°, notes, title block). Each pass is validated on its own, and the final list is the **union** of both, so a feature missed by one pass is usually caught by the other. The passes can optionally run in parallel (`PARALLEL_PASSES`), which roughly halves latency but uses the free-tier rate limit faster.
+4. Each pass returns structured JSON:
+   - features, each with short **evidence** (where it was seen, e.g. "note M10x1.5");
+   - **part type** (rotational / prismatic);
+   - **title block** (material, general tolerance);
+   - main **dimensions** (if written).
+
+   Feature names are matched to the vocabulary, tolerating case and spacing (e.g. "gear teeth" → `Gear_Teeth`). Unrecognized terms are rejected and shown separately.
+5. **Consistency checks:** lathe-only features on a part both passes call prismatic are flagged, as is disagreement between passes about the part type. Flagged features are not removed; the user decides.
+6. **Agreement-based confidence:** confidence comes from how many features both passes agreed on, not from the model's self-reported confidence (which is still shown). A failed pass or a pass that reports "low" caps it at medium.
+7. **Title block → sidebar:** material is mapped to the 7 system materials (e.g. "EN8" → Steel, "Al 6061" → Aluminum). Tolerance is snapped to the nearest dropdown option (e.g. "±0.008" → 0.01mm). Dimensions are range-checked. All three are pre-filled into the sidebar, where the user can change them.
+8. Detected features are pre-filled into a **confirmation multiselect**. The consensus panel shows, for each feature, how many passes saw it and their evidence; features seen in only one pass are marked "please verify".
+9. Results are **cached** by image content and prompt version, so re-extracting the same drawing costs no API calls and gives the same answer.
+10. Groq free-tier rate limits (HTTP 429) are handled automatically by retrying with a smaller token budget.
+
+### Measuring Accuracy
+
+`generate_test_drawings.py` creates a **labelled set of 19 drawings**, one per dataset archetype, using ordinary drafting conventions. Features are shown through views, hidden lines and callouts such as CBORE, CSK, M20x1.5 and KNURL, never by naming them. Each drawing also has a title block. `sample_drawings/labels.json` records, for each drawing:
+- the required features;
+- features that are also correct and not counted as errors (e.g. `Turning` on any turned part);
+- equivalent names that also count (e.g. `Internal_Thread` for an internal M-thread);
+- the true material and tolerance.
+
+```powershell
+python generate_test_drawings.py          # from the repo root (already committed)
+cd week1
+python evaluate_extraction.py             # needs GROQ_API_KEY, ~2 calls per drawing
+python evaluate_extraction.py --rescore   # re-score saved predictions without API calls
+```
+
+The script reports **precision, recall, F1 and exact-match rate** for the geometry pass alone, the annotation pass alone and the union. The single-pass numbers come from the same run, so there are no extra API calls. It also reports per-feature recall, per-drawing misses and false positives, and title-block accuracy. Results go to `data/vlm_eval_results.json` and `data/vlm_eval_report.md`.
 
 ### What It Can Read
 
@@ -294,7 +321,8 @@ INTERN-PROJECT/
 │
 ├── week1/                       Feature Vocabulary, Tokenization, Dynamic Route Builder
 │   ├── feature_vocab.py         36 features, Feature→Operations mapping
-│   ├── image_feature_extractor.py  VLM-based feature extraction from 2D drawings
+│   ├── image_feature_extractor.py  VLM extraction: preparation, 2-pass consensus, title block
+│   ├── evaluate_extraction.py   Precision/recall/F1 of the VLM on labelled drawings
 │   ├── material_tokens.py       7 materials, tolerance & batch categories
 │   ├── token_map.json           Token ID mapping (features, materials, 41 operations)
 │   ├── parser.py                JSON input validator
@@ -334,6 +362,8 @@ INTERN-PROJECT/
 │   ├── parts_dataset.json/csv
 │   └── final_results.json
 │
+├── sample_drawings/             19 labelled test drawings + labels.json
+├── generate_test_drawings.py    Generates the labelled drawing set
 └── README.md                    This file
 ```
 
@@ -386,14 +416,16 @@ python final_report.py
 | ------------------------------------------ | ----- | -------------- |
 | Week 1 — Vocabulary & Tokenizer             | 21    | ✅ All Passing |
 | Week 1 — Image extractor (429 retry)        | 5     | ✅ All Passing |
-| Week 1 — Image extractor (N=2 consensus)    | 6     | ✅ All Passing |
+| Week 1 — Image extractor (consensus, evidence, title block, cache) | 15 | ✅ All Passing |
+| Week 1 — Image preparation & normalization  | 33    | ✅ All Passing |
+| Week 1 — VLM evaluation harness & labels    | 12    | ✅ All Passing |
 | Week 2 — Planner                            | 6     | ✅ All Passing |
 | Week 3 — Multi-Agent Eval                   | 13    | ✅ All Passing |
 | Week 4 — NSGA-II & FSM (original)           | 12    | ✅ All Passing |
 | Week 4 — FSM states & NSGA-II evolution     | 13    | ✅ All Passing |
 | Week 5 — Self-Correction                    | 12    | ✅ All Passing |
 | Week 6 — End-to-end 200-part benchmark      | 4     | ✅ All Passing |
-| **Total**                                   | **92**| **✅ All Passing** |
+| **Total**                                   | **146**| **✅ All Passing** |
 
 All tests run offline: the Groq client and the LLM planner are replaced by stubs.
 
@@ -409,7 +441,7 @@ All tests run offline: the Groq client and the LLM planner are replaced by stubs
 | Dataset                        | 200 parts across 19 realistic manufacturing archetypes |
 | Optimization objectives        | 3 — Time, Cost, Energy (NSGA-II, 30 generations)     |
 | Pipeline success              | 200 / 200 parts (FSM-accepted + feature-complete)    |
-| Tests                         | 92 / 92 passing                                      |
+| Tests                         | 146 / 146 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq (~1–3s response time)           |
 | Interface                      | Interactive Streamlit dashboard with Pareto visualization |
@@ -433,7 +465,7 @@ All tests run offline: the Groq client and the LLM planner are replaced by stubs
 - Calibrate cutting-parameter tables against real machining data where available.
 - Review low-confidence precedence rules for possible promotion to enforced status.
 - Extend the LLM Planner to accept free-text natural-language part descriptions.
-- Measure VLM extraction precision/recall on a labelled set of drawings, and compare union vs. majority-vote consensus.
+- Run `week1/evaluate_extraction.py` with a Groq key and publish the precision/recall numbers; then compare union vs. majority-vote consensus, and add real (scanned / hand-drawn) drawings to the labelled set.
 - Let NSGA-II also mutate *which* alternative operation chain a feature uses (e.g. Drilling vs. Drilling+Reaming), not only operation order.
 
 ---

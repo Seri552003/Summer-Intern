@@ -140,7 +140,8 @@ def print_final_report():
     modules = [
         ("Week 1", "feature_vocab.py, material_tokens.py, token_map.json,"),
         ("",       "parser.py, tokenizer.py, precedence_graph.py, route_builder.py,"),
-        ("",       "image_feature_extractor.py (VLM, 2-pass union consensus)"),
+        ("",       "image_feature_extractor.py (VLM, 2-pass union consensus),"),
+        ("",       "evaluate_extraction.py (precision/recall on labelled drawings)"),
         ("Week 2", "llm_planner.py, routes.py, planner.py"),
         ("Week 3", "agents.py, multi_agent_eval.py, run_pipeline.py"),
         ("Week 4", "fsm_validator.py, nsga2.py, week4_pipeline.py"),
@@ -148,6 +149,7 @@ def print_final_report():
         ("Week 6", "full_pipeline.py, visualizer.py, final_report.py, app.py"),
         ("Data",   "generate_dataset.py (19 archetypes),"),
         ("",       "parts_dataset.json/csv, final_results.json"),
+        ("Drawings", "generate_test_drawings.py -> sample_drawings/ (19 labelled)"),
     ]
     for week, files in modules:
         print(f"  {week:<8} : {files}")
@@ -173,7 +175,8 @@ def print_final_report():
     print("  ✅ NSGA-II evolves Pareto-optimal routes (time/cost/energy), hypervolume tracked")
     print("  ✅ Explicit FSM (START→SETUP→MACHINING⇄CHANGEOVER→INSPECTED) validates every route")
     print("  ✅ Self-correction loop with Route-Builder-backed fallback")
-    print("  ✅ Vision feature extraction with 2-pass (geometry + annotation) union consensus")
+    print("  ✅ Vision feature extraction with 2-pass (geometry + annotation) union consensus,")
+    print("     per-feature evidence, title-block pre-fill, PDF input, and an evaluation harness")
     print(f"  ✅ {total}-part synthetic dataset ({n_arch} archetypes, {n_mat} materials)")
     print(f"  ✅ Full pipeline: {success_count}/{total} parts succeed in {summary['pipeline_time_sec']} seconds")
     if test_data:

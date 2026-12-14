@@ -1,0 +1,342 @@
+{
+  "hex_bolt.png": {
+    "archetype": "Hex Bolt",
+    "features": [
+      "Face",
+      "Thread",
+      "Chamfer"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face",
+      "Step"
+    ],
+    "equivalent": {},
+    "material": "Steel",
+    "tolerance": "0.05mm"
+  },
+  "keyed_shaft.png": {
+    "archetype": "Keyed Shaft",
+    "features": [
+      "Step",
+      "Keyway",
+      "Chamfer",
+      "Face"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face"
+    ],
+    "equivalent": {},
+    "material": "Steel",
+    "tolerance": "0.02mm"
+  },
+  "flanged_bushing.png": {
+    "archetype": "Flanged Bushing",
+    "features": [
+      "Hole",
+      "Face",
+      "Chamfer",
+      "Counterbore"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face",
+      "Step",
+      "Bore"
+    ],
+    "equivalent": {
+      "Hole": [
+        "Bore"
+      ]
+    },
+    "material": "Brass",
+    "tolerance": "0.05mm"
+  },
+  "threaded_shaft_with_relief_groove.png": {
+    "archetype": "Threaded Shaft with Relief Groove",
+    "features": [
+      "Thread",
+      "Fillet",
+      "Step"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face",
+      "Groove",
+      "Undercut",
+      "Chamfer"
+    ],
+    "equivalent": {},
+    "material": "Titanium",
+    "tolerance": "0.02mm"
+  },
+  "gear_blank.png": {
+    "archetype": "Gear Blank",
+    "features": [
+      "Gear_Teeth",
+      "Hole",
+      "Keyway",
+      "Face"
+    ],
+    "acceptable": [
+      "Bore",
+      "Reamed_Hole",
+      "Turning"
+    ],
+    "equivalent": {
+      "Hole": [
+        "Bore",
+        "Reamed_Hole"
+      ]
+    },
+    "material": "Steel",
+    "tolerance": "0.01mm"
+  },
+  "v_belt_pulley.png": {
+    "archetype": "V-Belt Pulley",
+    "features": [
+      "Groove",
+      "Hole",
+      "Keyway",
+      "Face"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face",
+      "Bore",
+      "Reamed_Hole"
+    ],
+    "equivalent": {
+      "Hole": [
+        "Bore",
+        "Reamed_Hole"
+      ]
+    },
+    "material": "Cast Iron",
+    "tolerance": "0.05mm"
+  },
+  "flange_plate.png": {
+    "archetype": "Flange Plate",
+    "features": [
+      "Hole",
+      "Counterbore",
+      "Countersink",
+      "Chamfer",
+      "Face"
+    ],
+    "acceptable": [],
+    "equivalent": {},
+    "material": "Steel",
+    "tolerance": "0.1mm"
+  },
+  "mounting_bracket.png": {
+    "archetype": "Mounting Bracket",
+    "features": [
+      "Slot",
+      "Hole",
+      "Chamfer",
+      "Face"
+    ],
+    "acceptable": [],
+    "equivalent": {},
+    "material": "Aluminum",
+    "tolerance": "0.1mm"
+  },
+  "tapered_sleeve.png": {
+    "archetype": "Tapered Sleeve",
+    "features": [
+      "Taper",
+      "Hole",
+      "Chamfer"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face",
+      "Bore"
+    ],
+    "equivalent": {
+      "Hole": [
+        "Bore"
+      ]
+    },
+    "material": "Brass",
+    "tolerance": "0.05mm"
+  },
+  "knurled_grip_handle.png": {
+    "archetype": "Knurled Grip Handle",
+    "features": [
+      "Knurl",
+      "Step",
+      "Chamfer",
+      "Face"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face"
+    ],
+    "equivalent": {},
+    "material": "Aluminum",
+    "tolerance": "0.1mm"
+  },
+  "pocketed_housing.png": {
+    "archetype": "Pocketed Housing",
+    "features": [
+      "Pocket",
+      "Hole",
+      "Counterbore",
+      "Chamfer"
+    ],
+    "acceptable": [
+      "Face",
+      "Fillet"
+    ],
+    "equivalent": {},
+    "material": "Aluminum",
+    "tolerance": "0.05mm"
+  },
+  "splined_shaft.png": {
+    "archetype": "Splined Shaft",
+    "features": [
+      "Spline",
+      "Step",
+      "Fillet",
+      "Chamfer"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face"
+    ],
+    "equivalent": {},
+    "material": "Steel",
+    "tolerance": "0.01mm"
+  },
+  "cam_profile_disc.png": {
+    "archetype": "Cam Profile Disc",
+    "features": [
+      "Contour_3D",
+      "Hole",
+      "Keyway"
+    ],
+    "acceptable": [
+      "Face",
+      "Bore",
+      "Reamed_Hole"
+    ],
+    "equivalent": {
+      "Hole": [
+        "Bore",
+        "Reamed_Hole"
+      ]
+    },
+    "material": "Steel",
+    "tolerance": "0.02mm"
+  },
+  "engraved_id_plate.png": {
+    "archetype": "Engraved ID Plate",
+    "features": [
+      "Engraved_Mark",
+      "Face",
+      "Hole",
+      "Chamfer"
+    ],
+    "acceptable": [],
+    "equivalent": {},
+    "material": "Aluminum",
+    "tolerance": "0.5mm"
+  },
+  "precision_dowel_pin.png": {
+    "archetype": "Precision Dowel Pin",
+    "features": [
+      "Chamfer",
+      "Face"
+    ],
+    "acceptable": [
+      "Turning"
+    ],
+    "equivalent": {},
+    "material": "Steel",
+    "tolerance": "0.01mm"
+  },
+  "stepped_shaft_with_retaining_groove.png": {
+    "archetype": "Stepped Shaft with Retaining Groove",
+    "features": [
+      "Step",
+      "Groove",
+      "Fillet",
+      "Chamfer"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face"
+    ],
+    "equivalent": {},
+    "material": "Steel",
+    "tolerance": "0.02mm"
+  },
+  "internally_threaded_bushing.png": {
+    "archetype": "Internally Threaded Bushing",
+    "features": [
+      "Thread",
+      "Hole",
+      "Chamfer",
+      "Face"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face",
+      "Internal_Thread",
+      "Bore"
+    ],
+    "equivalent": {
+      "Thread": [
+        "Internal_Thread"
+      ],
+      "Hole": [
+        "Bore"
+      ]
+    },
+    "material": "Brass",
+    "tolerance": "0.05mm"
+  },
+  "boss_with_spotface.png": {
+    "archetype": "Boss with Spotface",
+    "features": [
+      "Boss",
+      "Counterbore",
+      "Hole"
+    ],
+    "acceptable": [
+      "Spotface",
+      "Face"
+    ],
+    "equivalent": {
+      "Counterbore": [
+        "Spotface"
+      ]
+    },
+    "material": "Aluminum",
+    "tolerance": "0.1mm"
+  },
+  "sealed_housing_cover.png": {
+    "archetype": "Sealed Housing Cover",
+    "features": [
+      "Groove",
+      "Face",
+      "Hole",
+      "Chamfer"
+    ],
+    "acceptable": [
+      "Turning",
+      "Face_Groove",
+      "Bore"
+    ],
+    "equivalent": {
+      "Groove": [
+        "Face_Groove"
+      ]
+    },
+    "material": "Aluminum",
+    "tolerance": "0.05mm"
+  }
+}
