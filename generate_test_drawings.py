@@ -108,7 +108,7 @@ def title_block(ax, part, material, tolerance, dwg_no):
     ax.text(x + 2, y + 15, f"MATERIAL: {material.upper()}", fontsize=7.5, family="monospace", va="center")
     ax.text(x + 2, y + 5, f"GENERAL TOL: ±{tolerance.replace('mm', '')} mm   DWG {dwg_no}",
             fontsize=7.5, family="monospace", va="center")
-    ax.text(10, 10, "ALL DIMENSIONS IN mm   UNLESS STATED: BREAK SHARP EDGES",
+    ax.text(10, 10, "ALL DIMENSIONS IN mm",
             fontsize=6.5, family="monospace")
 
 
