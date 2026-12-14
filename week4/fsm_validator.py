@@ -1,10 +1,11 @@
 # fsm_validator.py
 # Finite State Machine — Manufacturing Sequence Validator
 # Week 4 | LLM-CAPP Project
-# UPDATED: Core validation ab precedence_graph.py ke comprehensive rules
-# use karta hai (41 operations, 32 precedence edges) — purana rigid
-# 8-operation VALID_TRANSITIONS state-machine ab sirf LEGACY REFERENCE
-# ke roop me neeche rakha gaya hai, live validation me use nahi hota.
+# UPDATED: Live validation ab ek explicit ProcessPlanFSM (states:
+# START -> SETUP -> MACHINING <-> CHANGEOVER -> INSPECTED) hai jiske
+# transition guards precedence_graph.py ke shared rules use karte hain
+# (41 operations). Purana rigid 8-operation VALID_TRANSITIONS table sirf
+# LEGACY REFERENCE ke roop me neeche rakha gaya hai.
 
 import sys
 import os
@@ -37,26 +38,210 @@ _LEGACY_VALID_TRANSITIONS = {
 
 
 # ════════════════════════════════════════════════════
-# LIVE VALIDATION — precedence_graph.py ke rules use karta hai
+# LIVE VALIDATION — explicit Finite State Machine
 # ════════════════════════════════════════════════════
+# Route ko ek-ek operation (event) ke roop me FSM me feed kiya jaata hai.
+#
+#   STATES:
+#     START       -> abhi kuch nahi hua
+#     SETUP       -> Facing ho gaya (part datum ready)
+#     MACHINING   -> koi machining operation chal raha hai (machine context:
+#                    LATHE / MILLING / SHARED track hota hai)
+#     CHANGEOVER  -> "--- Machine Changeover ---" marker aaya
+#     INSPECTED   -> Inspection ho gaya (sirf yahi ACCEPTING state hai)
+#     REJECT      -> koi illegal transition hua (dead state)
+#
+#   TRANSITIONS (guards ke saath):
+#     START      --Facing-->                 SETUP
+#     SETUP      --machining op [guard]-->   MACHINING
+#     MACHINING  --machining op [guard]-->   MACHINING
+#     SETUP/MACHINING --changeover-->        CHANGEOVER
+#     CHANGEOVER --machining op [guard]-->   MACHINING (naya machine context)
+#     SETUP/MACHINING --Inspection-->        INSPECTED
+#     koi bhi aur event                 -->  REJECT
+#
+#   GUARD (machining op ke liye):
+#     (a) operation canonical 41-op registry me hona chahiye
+#     (b) operation pehle route me nahi aaya ho (duplicate nahi)
+#     (c) precedence_graph.py ke jitne bhi prerequisites IS route ka hissa
+#         hain, wo sab pehle complete ho chuke hon
+#
+# Precedence rules wahi shared precedence_graph.py se aate hain jo Route
+# Builder construction ke liye use karta hai, isliye rule-based aur LLM
+# dono routes ek hi FSM se check hote hain.
+
+CHANGEOVER_MARKER = "--- Machine Changeover ---"
+
+FSM_STATES = ("START", "SETUP", "MACHINING", "CHANGEOVER", "INSPECTED", "REJECT")
+ACCEPTING_STATES = ("INSPECTED",)
+
+
+def _machine_of(op: str) -> str:
+    """Operation kis machine pe hota hai: LATHE / MILLING / SHARED."""
+    from route_builder import LATHE_ONLY_OPS, MILLING_ONLY_OPS
+    if op in LATHE_ONLY_OPS:
+        return "LATHE"
+    if op in MILLING_ONLY_OPS:
+        return "MILLING"
+    return "SHARED"
+
+
+class ProcessPlanFSM:
+    """
+    Manufacturing route ke liye deterministic finite state machine.
+
+    Usage:
+        fsm = ProcessPlanFSM(steps)
+        fsm.run()            # -> True/False (accepted?)
+        fsm.trace            # har transition ka record
+        fsm.errors           # rejection reasons
+        fsm.warnings         # non-fatal observations (e.g. implicit changeover)
+    """
+
+    def __init__(self, steps: list):
+        self.steps = list(steps)
+        # Guard (c) ke liye: route me kaunse operations planned hain
+        self.planned_ops = {s for s in self.steps if s != CHANGEOVER_MARKER}
+        self.state = "START"
+        self.machine = None          # current machine context
+        self.completed = []          # ab tak complete hue operations (order me)
+        self.trace = []              # [{"step": i, "event": op, "from": s, "to": s2, "machine": m}]
+        self.errors = []
+        self.warnings = []
+
+    # ── guard ───────────────────────────────────────
+    def _guard_machining(self, op: str) -> list:
+        problems = []
+        if op not in ALL_OPERATIONS:
+            problems.append(f"Unknown operation: '{op}'")
+            return problems
+        if op in self.completed:
+            problems.append(f"'{op}' route me ek se zyada baar aaya hai")
+        missing = [a for a in sorted(pg.get_prerequisites(op))
+                   if a in self.planned_ops and a not in self.completed]
+        for a in missing:
+            problems.append(f"'{a}' ko '{op}' se pehle aana chahiye, par order ulta hai")
+        return problems
+
+    def _go(self, i: int, event: str, new_state: str):
+        self.trace.append({"step": i, "event": event, "from": self.state,
+                           "to": new_state, "machine": self.machine})
+        self.state = new_state
+
+    def _reject(self, i: int, event: str, reasons: list):
+        self.errors.extend(reasons)
+        self._go(i, event, "REJECT")
+
+    # ── single transition ──────────────────────────
+    def feed(self, i: int, event: str):
+        if self.state == "REJECT":
+            return
+
+        if self.state == "START":
+            if event == pg.ALWAYS_FIRST:
+                self.completed.append(event)
+                self._go(i, event, "SETUP")
+            else:
+                self._reject(i, event, [f"'{pg.ALWAYS_FIRST}' route ka pehla step hona chahiye, mila: '{event}'"])
+            return
+
+        if self.state == "INSPECTED":
+            self._reject(i, event, [f"'{pg.ALWAYS_LAST}' route ka last step hona chahiye, uske baad '{event}' mila"])
+            return
+
+        if event == pg.ALWAYS_FIRST:
+            self._reject(i, event, [f"'{pg.ALWAYS_FIRST}' sirf pehla step ho sakta hai (step {i+1} pe dobara mila)"])
+            return
+
+        if event == CHANGEOVER_MARKER:
+            if self.state == "CHANGEOVER":
+                self._reject(i, event, ["Do machine changeovers lagaatar — beech me koi operation nahi"])
+            else:
+                self._go(i, event, "CHANGEOVER")
+                self.machine = None
+            return
+
+        if event == pg.ALWAYS_LAST:
+            if self.state == "CHANGEOVER":
+                self._reject(i, event, ["Machine changeover ke turant baad Inspection — changeover bekaar hai"])
+                return
+            problems = self._guard_machining(event)
+            if problems:
+                self._reject(i, event, problems)
+                return
+            self.completed.append(event)
+            self._go(i, event, "INSPECTED")
+            return
+
+        # machining operation
+        problems = self._guard_machining(event)
+        if problems:
+            self._reject(i, event, problems)
+            return
+        m = _machine_of(event)
+        if m != "SHARED":
+            if self.machine not in (None, "SHARED", m):
+                self.warnings.append(
+                    f"Step {i+1} '{event}' ko {m} chahiye, par machine context {self.machine} tha "
+                    f"— implicit machine changeover (marker missing)")
+            self.machine = m
+        elif self.machine is None:
+            self.machine = "SHARED"
+        self.completed.append(event)
+        self._go(i, event, "MACHINING")
+
+    # ── run whole route ────────────────────────────
+    def run(self) -> bool:
+        if not self.steps:
+            self.errors.append("Empty sequence!")
+            self.state = "REJECT"
+            return False
+        for i, event in enumerate(self.steps):
+            self.feed(i, event)
+            if self.state == "REJECT":
+                break
+        if self.state not in ACCEPTING_STATES and self.state != "REJECT":
+            self.errors.append(f"'{pg.ALWAYS_LAST}' route ka last step hona chahiye, mila: '{self.steps[-1]}'")
+            self.state = "REJECT"
+        return self.state in ACCEPTING_STATES
+
+    @property
+    def accepted(self) -> bool:
+        return self.state in ACCEPTING_STATES
+
 
 def validate_sequence(steps: list) -> dict:
     """
-    Operation sequence validate karo precedence_graph.py ke rules ke against.
+    Operation sequence ko ProcessPlanFSM se validate karo.
     Ye ek GENERIC checkpoint hai — route Route Builder se aaya ho ya LLM
-    Planner se, farak nahi padta, same rules lagte hain.
+    Planner se, farak nahi padta, same FSM + same precedence rules lagte hain.
 
     Returns:
     {
       "valid": True/False,
       "errors": [...],
-      "checked_transitions": [...]
+      "checked_transitions": [...],   # human-readable rule checklist
+      "fsm_trace": [...],             # state-by-state transitions
+      "final_state": "INSPECTED" / "REJECT",
+      "warnings": [...]               # non-fatal (e.g. implicit changeover)
     }
     """
     if not steps:
-        return {"valid": False, "errors": ["Empty sequence!"], "checked_transitions": []}
+        return {"valid": False, "errors": ["Empty sequence!"], "checked_transitions": [],
+                "fsm_trace": [], "final_state": "REJECT", "warnings": []}
 
-    valid, violations = pg.validate_order(steps)
+    fsm = ProcessPlanFSM(steps)
+    fsm.run()
+
+    # FSM pehli illegal transition pe REJECT ho jaata hai. Poori error list
+    # (self-correction / UI ke liye) precedence_graph ke full scan se merge
+    # karte hain, taaki ek hi baar me saare violations dikh jaayein.
+    errors = list(fsm.errors)
+    if not fsm.accepted:
+        _ok, violations = pg.validate_order([s for s in steps if s != CHANGEOVER_MARKER])
+        for v in violations:
+            if v not in errors:
+                errors.append(v)
 
     # Transparency log — har applicable rule ka pass/fail dikhate hain
     checked = []
@@ -79,9 +264,12 @@ def validate_sequence(steps: list) -> dict:
             checked.append(f"{'✅' if ok else '❌'} {a} → {b}")
 
     return {
-        "valid": valid,
-        "errors": violations,
-        "checked_transitions": checked
+        "valid": fsm.accepted,
+        "errors": errors,
+        "checked_transitions": checked,
+        "fsm_trace": fsm.trace,
+        "final_state": fsm.state,
+        "warnings": fsm.warnings,
     }
 
 
@@ -134,6 +322,10 @@ def print_validation(result: dict, title: str = ""):
     print(f"{'─'*50}")
     status = "✅ VALID" if result["valid"] else "❌ INVALID"
     print(f"  Status: {status}")
+    if result.get("fsm_trace"):
+        print(f"\n  FSM trace (final state: {result.get('final_state')}):")
+        for t in result["fsm_trace"]:
+            print(f"    {t['from']:<10} --[{t['event']}]--> {t['to']}")
     print(f"\n  Checks:")
     for t in result["checked_transitions"]:
         print(f"    {t}")
@@ -141,6 +333,10 @@ def print_validation(result: dict, title: str = ""):
         print(f"\n  Errors:")
         for e in result["errors"]:
             print(f"    ⚠️  {e}")
+    if result.get("warnings"):
+        print(f"\n  Warnings:")
+        for w in result["warnings"]:
+            print(f"    ℹ️  {w}")
 
 
 if __name__ == "__main__":

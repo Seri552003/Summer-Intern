@@ -27,13 +27,14 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../w
 
 from tokenizer import tokenize
 from nsga2 import run_nsga2
+from route_builder import is_complete
 from fsm_validator import validate_sequence
 from error_detector import detect_errors
 from self_corrector import self_correct
 from agents import time_agent, cost_agent, energy_agent, efficiency_agent
 
 
-def process_part_full(part: dict) -> dict:
+def process_part_full(part: dict, generations: int = 30) -> dict:
     """
     Complete pipeline — Week 1 -> 2 -> 3 -> 4 -> 5
     """
@@ -43,7 +44,9 @@ def process_part_full(part: dict) -> dict:
         return {"success": False, "part_id": part.get("part_id"), "errors": token_result["errors"]}
 
     # Step 2: NSGA-II (Week 4) — features ab explicitly pass ho rahe hain
-    pareto = run_nsga2(part["material"], part["batch_size"], features=part["features"])
+    pareto = run_nsga2(part["material"], part["batch_size"], features=part["features"],
+                       generations=generations)
+    evo = getattr(run_nsga2, "last_evolution", None) or {}
 
     best_result = None
 
@@ -81,19 +84,42 @@ def process_part_full(part: dict) -> dict:
             }
 
     if best_result:
+        # Final acceptance check — "success" ka matlab: FSM ne route ACCEPT kiya
+        # aur har requested feature cover hua (sirf "kuch route mila" nahi)
+        final_fsm = validate_sequence(best_result["steps"])
+        clean = [s for s in best_result["steps"] if s != "--- Machine Changeover ---"]
+        complete = is_complete(clean, part["features"])
         return {
-            "success": True,
+            "success": final_fsm["valid"] and complete,
             "part_id": part.get("part_id", "PART"),
+            "archetype": part.get("archetype"),
             "material": part["material"],
             "features": part["features"],
             "tokens": token_result["tokens"],
+            "fsm_final_state": final_fsm["final_state"],
+            "complete": complete,
+            "pareto_size": len(pareto),
+            "hv_initial": evo.get("hv_initial"),
+            "hv_final": evo.get("hv_final"),
             **best_result
         }
 
-    return {"success": False, "part_id": part.get("part_id"), "errors": ["No valid route found"]}
+    return {"success": False, "part_id": part.get("part_id"), "archetype": part.get("archetype"),
+            "material": part.get("material"), "errors": ["No valid route found"]}
 
 
-def run_full_pipeline(dataset_path: str) -> dict:
+def _breakdown(results: list, key: str) -> dict:
+    """Group-wise success count, e.g. per archetype / per material."""
+    out = {}
+    for r in results:
+        g = r.get(key) or "unknown"
+        row = out.setdefault(g, {"total": 0, "success": 0})
+        row["total"] += 1
+        row["success"] += int(bool(r["success"]))
+    return dict(sorted(out.items()))
+
+
+def run_full_pipeline(dataset_path: str, generations: int = 30) -> dict:
     """
     Poore dataset pe complete pipeline chalao.
     """
@@ -106,7 +132,7 @@ def run_full_pipeline(dataset_path: str) -> dict:
     start = time.time()
 
     for part in dataset:
-        result = process_part_full(part)
+        result = process_part_full(part, generations=generations)
         results.append(result)
 
     elapsed = time.time() - start
@@ -134,9 +160,18 @@ def run_full_pipeline(dataset_path: str) -> dict:
     print(f"  🔧 Auto-corrected  : {len(corrected)}")
     print(f"  ❌ Failed          : {len(failed)}")
     print(f"\n  Average Time       : {avg_time:.2f} min")
-    print(f"  Average Cost       : ${avg_cost:.2f}")
+    print(f"  Average Cost       : ₹{avg_cost:.2f}")
     print(f"  Average Energy     : {avg_energy:.2f} kWh")
     print(f"  Average Efficiency : {avg_eff:.2f}/100")
+    per_arch = _breakdown(results, "archetype")
+    per_mat = _breakdown(results, "material")
+    print(f"\n  Success rate       : {len(success)}/{len(dataset)} "
+          f"({len(success) / max(1, len(dataset)) * 100:.1f}%) — "
+          f"{len(per_arch)} archetypes, {len(per_mat)} materials")
+    print(f"  FSM-accepted + complete routes : {sum(1 for r in success if r.get('fsm_final_state') == 'INSPECTED' and r.get('complete'))}")
+    print(f"\n  Per material (success/total):")
+    for m, row in per_mat.items():
+        print(f"    {m:<12} {row['success']:>3}/{row['total']}")
     print(f"\n  Route Distribution (top 10 by actual operation-sequence):")
     for route_key, count in sorted(route_dist.items(), key=lambda x: -x[1])[:10]:
         pct = count / len(success) * 100
@@ -155,6 +190,9 @@ def run_full_pipeline(dataset_path: str) -> dict:
             "avg_cost": round(avg_cost, 2),
             "avg_energy": round(avg_energy, 2),
             "avg_efficiency": round(avg_eff, 2),
+            "success_rate_pct": round(len(success) / max(1, len(dataset)) * 100, 2),
+            "per_archetype": per_arch,
+            "per_material": per_mat,
             "route_distribution": route_dist,
             "pipeline_time_sec": round(elapsed, 2)
         }

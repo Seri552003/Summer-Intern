@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../w
 
 from agents import time_agent, cost_agent, energy_agent
 from route_builder import generate_valid_routes, is_complete
+import precedence_graph as pg
 
 random.seed(42)
 
@@ -108,10 +109,237 @@ def crowding_distance(population: list, front: list) -> None:
             population[sorted_front[k]].crowding += (next_val - prev_val) / obj_range
 
 
+# ════════════════════════════════════════════════════
+# EVOLUTIONARY LOOP — genetic operators + generations
+# ════════════════════════════════════════════════════
+# Seed population (Route Builder / LLM routes) ko G generations tak evolve
+# kiya jaata hai. Har generation:
+#   1. Binary tournament selection  (rank chhota better, tie pe crowding bada)
+#   2. Precedence-Preserving crossover (PPX) — child ka har segment dono
+#      parents ki ordering se bana hota hai, precedence kabhi nahi tootti
+#   3. Mutation — ek operation ko uske feasible window (last prerequisite
+#      ke baad, first successor se pehle) me kahin aur shift karna
+#   4. Har offspring FSM (validate_sequence) + completeness check se guzarta
+#      hai — fail ho to discard (AI/GA output bhi verified, trusted nahi)
+#   5. (mu + lambda) elitist survival: parents + offspring merge, non-dominated
+#      sort + crowding distance se next population chuni jaati hai
+#
+# Route ka structure: Facing + segment_1 [+ changeover + segment_2] + Inspection.
+# Operators sirf segment ke ANDAR order badalte hain, isliye machine grouping
+# (changeover count) kabhi kharab nahi hoti.
+
+CHANGEOVER = "--- Machine Changeover ---"
+_PINNED_LAST = ("Parting-off",)   # phase ka last op (part bar se alag ho jaata hai)
+
+
+def _split_segments(steps: list) -> list:
+    """['Facing', a, b, CO, c, 'Inspection'] -> [[a, b], [c]]"""
+    inner = steps[1:-1]
+    segs, cur = [], []
+    for s in inner:
+        if s == CHANGEOVER:
+            segs.append(cur)
+            cur = []
+        else:
+            cur.append(s)
+    segs.append(cur)
+    return segs
+
+
+def _join_segments(segs: list) -> list:
+    out = ["Facing"]
+    for i, seg in enumerate(segs):
+        if i:
+            out.append(CHANGEOVER)
+        out.extend(seg)
+    out.append("Inspection")
+    return out
+
+
+def _structure(steps: list) -> tuple:
+    """Do routes crossover-compatible hain agar har segment ka op-SET same ho."""
+    return tuple(frozenset(seg) for seg in _split_segments(steps))
+
+
+def _ppx(seg_a: list, seg_b: list, rng: random.Random) -> list:
+    """Precedence-Preserving Crossover (Bierwirth et al.): har position pe
+    randomly ek parent choose karo aur uska leftmost not-yet-scheduled op
+    lo. Dono parents topologically valid hain, isliye child bhi valid rehta hai."""
+    child, used = [], set()
+    while len(child) < len(seg_a):
+        src = seg_a if rng.random() < 0.5 else seg_b
+        for op in src:
+            if op not in used:
+                child.append(op)
+                used.add(op)
+                break
+    return child
+
+
+def _shift_mutation(seg: list, rng: random.Random) -> list:
+    """Ek op ko uske precedence-feasible window ke andar naye position pe le jao."""
+    movable = [i for i, op in enumerate(seg) if op not in _PINNED_LAST]
+    if len(movable) < 2:
+        return list(seg)
+    i = rng.choice(movable)
+    op = seg[i]
+    rest = seg[:i] + seg[i + 1:]
+    preds = pg.get_prerequisites(op)
+    succs = pg.get_successors(op)
+    lo = max([k + 1 for k, x in enumerate(rest) if x in preds], default=0)
+    hi = min([k for k, x in enumerate(rest) if x in succs or x in _PINNED_LAST], default=len(rest))
+    if hi < lo:
+        return list(seg)
+    j = rng.randint(lo, hi)
+    return rest[:j] + [op] + rest[j:]
+
+
+def _tournament(pop: list, rng: random.Random):
+    a, b = rng.sample(pop, 2) if len(pop) > 1 else (pop[0], pop[0])
+    if a.rank != b.rank:
+        return a if a.rank < b.rank else b
+    return a if a.crowding >= b.crowding else b
+
+
+def _survive(pop: list, size: int) -> list:
+    """(mu + lambda) elitist survival: fronts bharo, last front crowding se truncate."""
+    fronts = non_dominated_sort(pop)
+    for fr in fronts:
+        crowding_distance(pop, fr)
+    nxt = []
+    for fr in fronts:
+        if len(nxt) + len(fr) <= size:
+            nxt.extend(pop[i] for i in fr)
+        else:
+            rest = sorted(fr, key=lambda i: -pop[i].crowding)
+            nxt.extend(pop[i] for i in rest[: size - len(nxt)])
+            break
+    # survivors ke rank/crowding apne naye population ke hisaab se refresh
+    fronts = non_dominated_sort(nxt)
+    for fr in fronts:
+        crowding_distance(nxt, fr)
+    return nxt
+
+
+def _hv2d(points: list, ref_y: float, ref_z: float) -> float:
+    """2D hypervolume (minimization) of (y, z) points — staircase area."""
+    area, best_z = 0.0, ref_z
+    for y, z in sorted(points):
+        if z < best_z:
+            area += (ref_y - y) * (best_z - z)
+            best_z = z
+    return area
+
+
+def hypervolume_3d(points: list, ref: tuple) -> float:
+    """Exact 3-objective hypervolume (minimization): obj0 ke along slices,
+    har slice ka area _hv2d se. ref se bahar wale points ignore hote hain."""
+    pts = sorted({tuple(p) for p in points if all(p[k] < ref[k] for k in range(3))})
+    vol = 0.0
+    for k, p in enumerate(pts):
+        next_x = pts[k + 1][0] if k + 1 < len(pts) else ref[0]
+        width = next_x - p[0]
+        if width > 0:
+            vol += width * _hv2d([(q[1], q[2]) for q in pts[: k + 1]], ref[1], ref[2])
+    return vol
+
+
+def evolve_population(seed: list, material: str, batch_size: int, features: list,
+                      pop_size: int = 24, generations: int = 30,
+                      crossover_rate: float = 0.9, mutation_rate: float = 0.3,
+                      seed_value: int = 42) -> tuple:
+    """
+    Seed Individuals ko NSGA-II generations ke through evolve karo.
+    Returns (final_population, history) — history me har generation ka
+    normalized hypervolume, Pareto-front size, aur best Time/Cost/Energy.
+    """
+    from fsm_validator import validate_sequence
+
+    rng = random.Random(seed_value)
+    cache = {}          # steps-tuple -> Individual (duplicate evaluation se bachne ke liye)
+    stats = {"offspring": 0, "rejected_by_fsm": 0, "duplicates": 0}
+
+    def make(name, steps):
+        key = tuple(steps)
+        if key in cache:
+            return cache[key], False
+        ind = Individual(name, list(steps), material, batch_size)
+        cache[key] = ind
+        return ind, True
+
+    pop = []
+    for ind in seed:
+        key = tuple(ind.steps)
+        if key not in cache:
+            cache[key] = ind
+            pop.append(ind)
+
+    # Normalization bounds + reference point initial population se (fixed),
+    # taaki generations ke across hypervolume comparable rahe.
+    objs = [ind.objectives for ind in pop]
+    lo = [min(o[k] for o in objs) for k in range(3)]
+    hi = [max(o[k] for o in objs) for k in range(3)]
+    span = [(hi[k] - lo[k]) or max(abs(hi[k]), 1e-9) for k in range(3)]
+    ref = (1.1, 1.1, 1.1)
+
+    def norm(o):
+        return tuple((o[k] - lo[k]) / span[k] for k in range(3))
+
+    def snapshot(gen):
+        fronts = non_dominated_sort(pop)
+        front = [pop[i] for i in fronts[0]]
+        return {
+            "generation": gen,
+            "hypervolume": round(hypervolume_3d([norm(i.objectives) for i in front], ref), 6),
+            "front_size": len(front),
+            "population": len(pop),
+            "best_time": min(i.objectives[0] for i in front),
+            "best_cost": min(i.objectives[1] for i in front),
+            "best_energy": min(i.objectives[2] for i in front),
+        }
+
+    pop = _survive(pop, pop_size)
+    history = [snapshot(0)]
+
+    for gen in range(1, generations + 1):
+        offspring = []
+        for k in range(pop_size):
+            p1, p2 = _tournament(pop, rng), _tournament(pop, rng)
+            segs1 = _split_segments(p1.steps)
+            if rng.random() < crossover_rate and p1 is not p2 and _structure(p1.steps) == _structure(p2.steps):
+                segs2 = _split_segments(p2.steps)
+                child = [_ppx(a, b, rng) for a, b in zip(segs1, segs2)]
+            else:
+                child = [list(sg) for sg in segs1]
+            if rng.random() < mutation_rate or child == segs1:
+                idx = rng.randrange(len(child))
+                child[idx] = _shift_mutation(child[idx], rng)
+            steps = _join_segments(child)
+            stats["offspring"] += 1
+
+            # Verified, not trusted: FSM + completeness gate
+            if not validate_sequence(steps)["valid"] or not is_complete(steps, features):
+                stats["rejected_by_fsm"] += 1
+                continue
+            ind, new = make(f"Route_NSGA_g{gen}_{k+1}", steps)
+            if not new:
+                stats["duplicates"] += 1
+                if ind in pop or ind in offspring:
+                    continue
+            offspring.append(ind)
+
+        pop = _survive(pop + offspring, pop_size)
+        history.append(snapshot(gen))
+
+    stats["unique_evaluated"] = len(cache)
+    return pop, history, stats
+
+
 # ── Main NSGA-II Function ─────────────────────────
 def run_nsga2(material: str, batch_size: int, features: list = None, max_routes: int = 15,
               machine_preference: str = "auto", tolerance: str = "0.05mm",
-              llm_attempts: int = 5, route_generation_mode: str = "llm_first") -> list:
+              llm_attempts: int = 5, route_generation_mode: str = "llm_first",
+              generations: int = 30, pop_size: int = 24) -> list:
     """
     NSGA-II run karo aur Pareto-optimal routes return karo.
 
@@ -129,6 +357,13 @@ def run_nsga2(material: str, batch_size: int, features: list = None, max_routes:
     route_generation_mode="route_builder_first" (legacy/backward-compatible):
         Purana behavior — Route Builder primary generator, LLM ek parallel
         extra candidate. Testing/comparison ke liye retained.
+   
+    generations / pop_size:
+        Seed population (upar ke kisi bhi mode se) ko itni NSGA-II
+        generations tak evolve kiya jaata hai (tournament selection, PPX
+        crossover, shift mutation, FSM-gated offspring, elitist survival).
+        generations=0 -> sirf seed population ka non-dominated sort (purana
+        behaviour). Convergence history run_nsga2.last_evolution me milti hai.
     """
     features = features or []
     population = []
@@ -279,6 +514,18 @@ def run_nsga2(material: str, batch_size: int, features: list = None, max_routes:
             except Exception as e:
                 llm_status["reason"] = f"LLM path skipped: {e}"
 
+    run_nsga2.last_evolution = None
+    if generations > 0 and features and population and not llm_status["fallback_incomplete"]:
+        seed_size = len(population)
+        population, history, ga_stats = evolve_population(
+            population, material, batch_size, features,
+            pop_size=max(pop_size, seed_size), generations=generations)
+        run_nsga2.last_evolution = {
+            "seed_size": seed_size, "pop_size": max(pop_size, seed_size),
+            "generations": generations, "history": history, **ga_stats,
+            "hv_initial": history[0]["hypervolume"], "hv_final": history[-1]["hypervolume"],
+        }
+
     fronts = non_dominated_sort(population)
 
     for front in fronts:
@@ -290,8 +537,12 @@ def run_nsga2(material: str, batch_size: int, features: list = None, max_routes:
     llm_status["reached_pareto_front"] = sum(
         1 for i in pareto_front_indices if population[i].route_name.startswith("Route_LLM")
     )
+    llm_status["evolved_in_pareto_front"] = sum(
+        1 for i in pareto_front_indices if population[i].route_name.startswith("Route_NSGA")
+    )
     llm_status["route_builder_in_pareto_front"] = sum(
-        1 for i in pareto_front_indices if population[i].route_name.startswith("Route_Builder") or population[i].route_name.startswith("Route_") and not population[i].route_name.startswith("Route_LLM")
+        1 for i in pareto_front_indices
+        if not population[i].route_name.startswith(("Route_LLM", "Route_NSGA"))
     )
     run_nsga2.last_llm_status = llm_status
 
@@ -323,6 +574,13 @@ def print_pareto(pareto: list, material: str, batch_size: int):
         print(f"     Route Builder fallback used : {status['route_builder_fallback_used']}")
         print(f"     LLM routes in Pareto front  : {status['reached_pareto_front']}")
         print(f"     Detail               : {status['reason']}")
+
+    evo = getattr(run_nsga2, "last_evolution", None)
+    if evo:
+        print(f"\n  🧬 Evolution: {evo['generations']} generations, pop {evo['pop_size']} "
+              f"(seed {evo['seed_size']}), {evo['unique_evaluated']} unique routes evaluated, "
+              f"{evo['rejected_by_fsm']} offspring rejected by FSM")
+        print(f"     Hypervolume: {evo['hv_initial']:.4f} -> {evo['hv_final']:.4f}")
 
 
 if __name__ == "__main__":

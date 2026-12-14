@@ -9,6 +9,9 @@
 #   - Time breakdown: Machining + Tool Change + Position Change + Changeover
 #   - Cost breakdown with bar chart
 #   - Pareto front 3D + 2D charts
+#   - NSGA-II convergence chart (hypervolume + best objectives per generation)
+#   - FSM state trace for the selected route
+#   - Per-feature multi-pass agreement for image-extracted features
 #   - Per-operation detail table
 
 import streamlit as st
@@ -209,6 +212,44 @@ def make_time_bar(bd):
     return fig
 
 
+def make_convergence_chart(history):
+    """NSGA-II convergence: normalized hypervolume (left axis) aur best
+    Time (right axis) har generation pe."""
+    gens = [h["generation"] for h in history]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=gens, y=[h["hypervolume"] for h in history],
+                             name="Hypervolume (normalized)", mode="lines+markers",
+                             line=dict(color="#0f3460", width=2), marker=dict(size=4)))
+    fig.add_trace(go.Scatter(x=gens, y=[h["best_time"] for h in history],
+                             name="Best time (min)", mode="lines", yaxis="y2",
+                             line=dict(color="#f59e0b", width=2, dash="dot")))
+    fig.update_layout(
+        xaxis_title="Generation",
+        yaxis=dict(title="Hypervolume"),
+        yaxis2=dict(title="Best time (min)", overlaying="y", side="right", showgrid=False),
+        margin=dict(l=40, r=40, t=30, b=30), height=300,
+        paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+        legend=dict(orientation="h", y=1.15, x=0)
+    )
+    return fig
+
+
+def show_fsm_trace(steps, key):
+    """Selected route ka FSM state-by-state trace dikhao."""
+    res = validate_sequence(steps)
+    icon = "✅" if res["valid"] else "❌"
+    with st.expander(f"{icon} FSM trace — final state: {res['final_state']} ({len(res['fsm_trace'])} transitions)"):
+        st.caption("States: START → SETUP → MACHINING ⇄ CHANGEOVER → INSPECTED. "
+                   "Each machining transition is guarded by the shared precedence rules.")
+        rows = [{"#": t["step"] + 1, "From": t["from"], "Event": t["event"],
+                 "To": t["to"], "Machine": t["machine"] or "—"} for t in res["fsm_trace"]]
+        st.dataframe(rows, use_container_width=True, hide_index=True)
+        for w in res["warnings"]:
+            st.warning(w)
+        for e in res["errors"]:
+            st.error(e)
+
+
 def make_pareto_charts(data_list, best_route_name, key_prefix):
     """Draw 3D + 2D Pareto front charts. Returns True if a chart was drawn,
     False if there weren't enough genuinely distinct points to plot --
@@ -359,6 +400,14 @@ with st.sidebar:
                 st.success(f"{conf_icon} Detected (confidence: {conf}): {', '.join(extraction_info['features']) or 'none'}")
                 if extraction_info["notes"]:
                     st.caption(f"AI notes: {extraction_info['notes']}")
+                agreement = extraction_info.get("sample_agreement") or {}
+                n_pass = extraction_info.get("passes_succeeded", 0)
+                if agreement and n_pass:
+                    with st.expander(f"🔁 Multi-pass consensus ({n_pass} pass(es): geometry + annotation, union)"):
+                        for f in extraction_info["features"]:
+                            seen = agreement.get(f, 0)
+                            tag = "✅ all passes" if seen == n_pass else "⚠️ one pass only — please verify"
+                            st.markdown(f"- **{f}** — seen in {seen}/{n_pass} &nbsp; {tag}")
                 if extraction_info["rejected_features"]:
                     st.warning(f"⚠️ Ignored unrecognized terms: {', '.join(extraction_info['rejected_features'])}")
                 if not extraction_info["features"]:
@@ -482,6 +531,22 @@ else:
     pareto = run_nsga2(material, batch_size, features=features, machine_preference=pref_value, max_routes=30)
     st.success(f"✅ Found **{len(pareto)}** Pareto-optimal route(s) — Strategy: *{pref_label}*")
 
+    evo = getattr(run_nsga2, "last_evolution", None)
+    if evo:
+        with st.expander(f"🧬 NSGA-II evolution — {evo['generations']} generations, "
+                         f"hypervolume {evo['hv_initial']:.3f} → {evo['hv_final']:.3f}"):
+            st.caption("Tournament selection → precedence-preserving crossover → shift mutation → "
+                       "FSM + completeness gate → elitist (μ+λ) survival by rank and crowding distance.")
+            e1, e2, e3, e4 = st.columns(4)
+            e1.metric("Seed routes", evo["seed_size"])
+            e2.metric("Population", evo["pop_size"])
+            e3.metric("Unique routes evaluated", evo["unique_evaluated"])
+            e4.metric("Offspring rejected by FSM", evo["rejected_by_fsm"])
+            st.plotly_chart(make_convergence_chart(evo["history"]), use_container_width=True, key="evo_chart")
+            if evo["hv_final"] <= evo["hv_initial"] + 1e-9:
+                st.info("The seed routes were already on the best front found — evolution searched "
+                        f"{evo['unique_evaluated']} distinct orderings and found nothing that dominates them.")
+
     # nsga2.py machine-preference override / incomplete-fallback status
     # compute karta tha lekin UI kabhi dikhata hi nahi tha -- isliye jab
     # "Prefer Lathe/Milling" ke saath koi valid route nahi bana paata tha,
@@ -552,6 +617,7 @@ else:
             clean = [s for s in best_steps if s != "--- Machine Changeover ---"]
             if is_complete(clean, features):
                 st.success(f"✅ Completeness Verified — All {len(features)} feature(s) covered")
+            show_fsm_trace(best_steps, key="ro_fsm_trace")
 
             # Rough time breakdown
             st.markdown("---")
@@ -743,6 +809,7 @@ else:
             st.success(f"✅ Completeness Verified — All {len(features)} feature(s) covered")
         else:
             st.error("❌ Completeness check failed")
+        show_fsm_trace(best["steps"], key="fa_fsm_trace")
 
         st.markdown("---")
         st.markdown("#### ⏱️ Time Breakdown — How Total Time is Calculated")

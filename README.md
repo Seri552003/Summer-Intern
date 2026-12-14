@@ -9,7 +9,7 @@ Department of Mechanical Engineering, IIT Kharagpur · Supervised by Prof. Sankh
 
 ## 📌 Project Status
 
-**Weeks 1–6 Complete** | 69/69 Tests Passing | Interactive UI Live
+**Weeks 1–6 Complete** | 92/92 Tests Passing | 200/200 Parts Planned | Interactive UI Live
 
 | Week   | Module                                                  | Status      |
 | ------ | -------------------------------------------------------- | ----------- |
@@ -64,12 +64,14 @@ Given a part's features, the system:
 └─────────┬─────────────┘
           ▼
 ┌─────────────────────┐
-│  NSGA-II Optimization │  Pareto-optimal route selection across objectives
+│  NSGA-II Optimization │  Evolves routes over generations (selection, PPX
+│                        │  crossover, mutation, elitism) → Pareto front
 └─────────┬─────────────┘
           ▼
 ┌─────────────────────┐
-│  FSM Validator         │  Checks every candidate (rule-based or LLM) against
-│  + Self-Correction     │  the shared precedence graph; repairs failures
+│  FSM Validator         │  Explicit state machine (START→SETUP→MACHINING⇄
+│  + Self-Correction     │  CHANGEOVER→INSPECTED) guarded by the shared
+│                        │  precedence graph; repairs failures
 └─────────┬─────────────┘
           ▼
    Interactive Dashboard (Streamlit)
@@ -97,9 +99,11 @@ The most distinctive user-facing feature of the system: instead of manually sele
 ### How It Works
 
 1. The uploaded image is sent to **Qwen3.8-27B Vision** (via Groq API) with a structured prompt listing all 36 valid feature names and asking the model to identify which are present.
-2. The model returns a structured JSON response listing detected features, a confidence level, and notes explaining what it saw in the drawing.
-3. The response is parsed and validated against the feature vocabulary — unrecognized terms are flagged and shown to the user separately.
-4. Detected features are pre-filled into a **confirmation multiselect** — the user can add, remove, or correct before running the pipeline.
+2. **Multi-pass consensus sampling (N = 2, union):** the same image is read twice with different focus — a *geometry* pass (views, outlines, hidden lines) and an *annotation* pass (callouts such as Ø, R, M10, 1×45°, notes). Each pass is validated on its own, and the final list is the **union** of both, so a feature missed by one pass is usually caught by the other. This stabilises run-to-run results.
+3. Each pass returns structured JSON (features, confidence, notes). Output is validated against the feature vocabulary — unrecognized terms are rejected and shown to the user separately.
+4. The result records **per-feature agreement** (seen in 2/2 or 1/2 passes). The dashboard marks 1/2 features "please verify".
+5. Detected features are pre-filled into a **confirmation multiselect** — the user can add, remove, or correct before running the pipeline.
+6. Groq free-tier rate limits (HTTP 429) are handled automatically by retrying with a smaller token budget.
 
 ### What It Can Read
 
@@ -136,13 +140,13 @@ Each required operation is classified Lathe-only, Milling-only, or Shared. Share
 
 Each candidate route is scored by four agents — Time, Cost (₹), Energy, and a composite Efficiency score — using reference part dimensions (Ø25 mm, L = 50 mm, depth = 20 mm) so a route can be evaluated before exact dimensions are known.
 
-### Step 6 — NSGA-II Pareto Selection
+### Step 6 — NSGA-II Evolutionary Optimization
 
-Where multiple valid routes exist, NSGA-II compares them by dominance, computes the non-dominated (Pareto) front, and selects the best overall trade-off, while the full front remains visible to the user.
+The candidate routes (from the LLM Planner and/or Route Builder) seed an NSGA-II population that is evolved for 30 generations (see [NSGA-II Optimization](#-nsga-ii-optimization)). The final non-dominated (Pareto) front is shown to the user, and the best overall trade-off is selected.
 
 ### Step 7 — FSM Validation
 
-The selected route is checked against the shared precedence rule set used to construct it, as an independent safety net.
+The selected route is run through an explicit finite-state machine (see [FSM Validation](#-fsm-validation)) as an independent safety net. Its state-by-state trace is shown in the dashboard.
 
 ### Step 8 — Dashboard Output
 
@@ -152,6 +156,61 @@ The selected route is checked against the shared precedence rule set used to con
 - **Pareto Front** — interactive 3D (Time × Cost × Energy) and 2D (Time vs Cost, bubble = Energy) charts, with the selected route highlighted.
 - **Completeness verification** — explicit confirmation that every requested feature is covered.
 - **Feature → Operation mapping** — which operation(s) satisfy each requested feature, and on which machine.
+- **NSGA-II convergence** — hypervolume and best time per generation, plus seed size, routes evaluated and offspring rejected by the FSM.
+- **FSM trace** — every state transition of the selected route.
+
+---
+
+## 🧬 NSGA-II Optimization
+
+`week4/nsga2.py` implements NSGA-II (Deb et al., 2002) for process routes, with three objectives: **Time, Cost (₹), Energy**, all minimized.
+
+| Component | Implementation |
+| --- | --- |
+| Seed population | LLM-Planner routes (FSM-checked; corrected if invalid) and/or Route-Builder routes |
+| Selection | Binary tournament on (Pareto rank, crowding distance) |
+| Crossover | **Precedence-Preserving Crossover (PPX)** within each machine segment — children are always precedence-valid |
+| Mutation | Shift mutation: move one operation to another position inside its feasible window (after its last prerequisite, before its first successor) |
+| Constraint handling | Every offspring must pass the **FSM** and the completeness check, or it is discarded |
+| Survival | Elitist (μ + λ): merge parents and offspring, non-dominated sort, truncate the last front by crowding distance |
+| Convergence metric | Exact 3-objective **hypervolume** (normalized), recorded every generation |
+
+Operators only reorder operations **inside** a machine segment, so machine grouping (changeover count) is never broken. `generations=0` reproduces the old behaviour (non-dominated sort of the seed routes only).
+
+**Effect.** When the population is seeded with one valid but badly ordered route (as a single LLM suggestion can be), evolution reduced machining time in **170 of 200** dataset parts, by **7.5 % on average** (up to 17.5 %), mainly by grouping same-tool operations to cut tool changes. When the Route Builder already supplies many orderings, the seed routes are usually on the best front already, and the dashboard says so.
+
+---
+
+## 🔒 FSM Validation
+
+`week4/fsm_validator.py` validates every route — rule-based, LLM-generated or GA offspring — with an explicit deterministic finite-state machine (`ProcessPlanFSM`):
+
+```
+START --Facing--> SETUP --op[guard]--> MACHINING --op[guard]--> MACHINING
+                                         │   ▲
+                              changeover │   │ op[guard]
+                                         ▼   │
+                                       CHANGEOVER
+SETUP / MACHINING --Inspection--> INSPECTED  (only accepting state)
+any other event --> REJECT
+```
+
+**Guard** on each machining transition: the operation must be in the 41-operation registry, must not repeat, and all of its prerequisites (from the shared 44-rule precedence graph) that appear in the route must already be complete. The FSM also tracks machine context (Lathe/Milling), and warns when a route switches machine without an explicit changeover. `validate_sequence()` returns the verdict, the full error list, the state trace and the final state.
+
+---
+
+## 📈 Benchmark Results (200-part synthetic dataset)
+
+`python week6/full_pipeline.py` runs the complete Week 1→5 pipeline on `data/parts_dataset.json` and writes `data/final_results.json`. A part counts as a success only if its final route is **accepted by the FSM** and **covers every requested feature**.
+
+| Metric | Value |
+| --- | --- |
+| Parts | 200 (19 archetypes, 7 materials) |
+| Pipeline success | **200 / 200 (100 %)** — every archetype and material at 100 % |
+| FSM-accepted + feature-complete routes | 200 / 200 |
+| Runtime (offline, 30 NSGA-II generations per part) | ≈ 13 s |
+
+These figures are enforced by `week6/tests/test_full_pipeline.py`, which runs offline with the LLM stubbed out.
 
 ---
 
@@ -255,8 +314,8 @@ INTERN-PROJECT/
 │   └── run_pipeline.py          Batch pipeline runner
 │
 ├── week4/                       Optimization & Validation
-│   ├── nsga2.py                 NSGA-II multi-objective optimization
-│   ├── fsm_validator.py         Precedence validation (shared rule set)
+│   ├── nsga2.py                 Evolutionary NSGA-II (PPX crossover, mutation, hypervolume)
+│   ├── fsm_validator.py         Explicit ProcessPlanFSM (shared precedence rules)
 │   └── week4_pipeline.py
 │
 ├── week5/                       Self-Correction
@@ -265,9 +324,10 @@ INTERN-PROJECT/
 │   └── week5_pipeline.py
 │
 ├── week6/                       Full Pipeline & Interactive UI
-│   ├── full_pipeline.py         Complete Week 1→5 pipeline
-│   ├── final_report.py
-│   └── app.py                   Streamlit interactive dashboard
+│   ├── full_pipeline.py         Complete Week 1→5 pipeline + per-archetype/material benchmark
+│   ├── final_report.py          Report with live counts and a real pytest run
+│   ├── app.py                   Streamlit interactive dashboard
+│   └── tests/                   End-to-end 200-part benchmark tests
 │
 ├── data/                        Dataset
 │   ├── generate_dataset.py      200 parts across 19 manufacturing archetypes
@@ -311,19 +371,31 @@ cd week5 && python self_corrector.py
 pytest            # from the repository root: runs every module's tests
 ```
 
+**Print the final project report (live counts + a real test run):**
+
+```powershell
+cd week6
+python final_report.py
+```
+
 ---
 
 ## 🔬 Test Summary
 
-| Module                           | Tests | Status         |
-| ---------------------------------- | ----- | -------------- |
-| Week 1 — Vocabulary & Tokenizer     | 21    | ✅ All Passing |
-| Week 1 — Image extractor (429 retry)| 5     | ✅ All Passing |
-| Week 2 — Planner                    | 6     | ✅ All Passing |
-| Week 3 — Multi-Agent Eval           | 13    | ✅ All Passing |
-| Week 4 — NSGA-II & FSM              | 12    | ✅ All Passing |
-| Week 5 — Self-Correction            | 12    | ✅ All Passing |
-| **Total**                           | **69**| **✅ All Passing** |
+| Module                                   | Tests | Status         |
+| ------------------------------------------ | ----- | -------------- |
+| Week 1 — Vocabulary & Tokenizer             | 21    | ✅ All Passing |
+| Week 1 — Image extractor (429 retry)        | 5     | ✅ All Passing |
+| Week 1 — Image extractor (N=2 consensus)    | 6     | ✅ All Passing |
+| Week 2 — Planner                            | 6     | ✅ All Passing |
+| Week 3 — Multi-Agent Eval                   | 13    | ✅ All Passing |
+| Week 4 — NSGA-II & FSM (original)           | 12    | ✅ All Passing |
+| Week 4 — FSM states & NSGA-II evolution     | 13    | ✅ All Passing |
+| Week 5 — Self-Correction                    | 12    | ✅ All Passing |
+| Week 6 — End-to-end 200-part benchmark      | 4     | ✅ All Passing |
+| **Total**                                   | **92**| **✅ All Passing** |
+
+All tests run offline: the Groq client and the LLM planner are replaced by stubs.
 
 ---
 
@@ -335,7 +407,9 @@ pytest            # from the repository root: runs every module's tests
 | Machining operations          | 41 (canonical, shared across all modules)            |
 | Precedence rules enforced      | 44, cycle-checked                                    |
 | Dataset                        | 200 parts across 19 realistic manufacturing archetypes |
-| Optimization objectives        | 3 — Time, Cost, Energy                               |
+| Optimization objectives        | 3 — Time, Cost, Energy (NSGA-II, 30 generations)     |
+| Pipeline success              | 200 / 200 parts (FSM-accepted + feature-complete)    |
+| Tests                         | 92 / 92 passing                                      |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq (~1–3s response time)           |
 | Interface                      | Interactive Streamlit dashboard with Pareto visualization |
@@ -346,7 +420,7 @@ pytest            # from the repository root: runs every module's tests
 
 - **Language:** Python 3.10+
 - **LLM / VLM:** Qwen3.8-27B via Groq API (text + vision)
-- **Optimization:** NSGA-II (custom implementation)
+- **Optimization:** NSGA-II (custom implementation: tournament selection, PPX crossover, shift mutation, elitist survival, hypervolume)
 - **UI:** Streamlit, Plotly (interactive 3D/2D charts)
 - **Testing:** pytest
 - **Data:** JSON, CSV
@@ -359,7 +433,8 @@ pytest            # from the repository root: runs every module's tests
 - Calibrate cutting-parameter tables against real machining data where available.
 - Review low-confidence precedence rules for possible promotion to enforced status.
 - Extend the LLM Planner to accept free-text natural-language part descriptions.
-- Add multi-sample consensus logic to the VLM feature extractor for higher extraction accuracy.
+- Measure VLM extraction precision/recall on a labelled set of drawings, and compare union vs. majority-vote consensus.
+- Let NSGA-II also mutate *which* alternative operation chain a feature uses (e.g. Drilling vs. Drilling+Reaming), not only operation order.
 
 ---
 

@@ -271,6 +271,9 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png") -
             "raw_response": "...",   # from the last successful sample
             "sample_agreement": {feature: count, ...}  # har feature kitne
                                                           # samples mein dikha
+            "unanimous_features": [...],  # har successful pass me mila
+            "partial_features": [...],    # sirf kuch passes me mila -> user verify kare
+            "passes_succeeded": int,      # N=2 me se kitne passes chale
         }
     """
     if client is None:
@@ -331,6 +334,13 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png") -
         "notes": combined_notes,
         "raw_response": successful[-1]["raw_response"],
         "sample_agreement": agreement,
+        # Consensus summary — UI isse "har pass me dikha" vs "sirf ek pass me
+        # dikha (verify karo)" alag dikhata hai
+        "consensus_mode": "union",
+        "passes_requested": len(EXTRACTION_PASSES),
+        "passes_succeeded": len(successful),
+        "unanimous_features": [f for f in union_features if agreement[f] == len(successful)],
+        "partial_features": [f for f in union_features if agreement[f] < len(successful)],
     }
 
 
