@@ -42,6 +42,7 @@ from agents import (USD_TO_INR, time_agent, cost_agent, energy_agent, efficiency
                     POSITION_CHANGE_TIME_MIN, CHANGEOVER_TIME_MIN,
                     SAME_TOOL_GROUPS)
 from nsga2 import run_nsga2
+import feature_sizes as fs
 from fsm_validator import validate_sequence
 from self_corrector import self_correct
 from precedence_graph import PRECEDENCE_EDGES
@@ -171,6 +172,7 @@ header[data-testid="stHeader"] {{ background: transparent; }}
 .sb-sub {{ font-size:0.8rem; color:{INK_2}; margin-bottom:6px; }}
 .sb-section {{ font-size:0.7rem; font-weight:700; letter-spacing:.09em; text-transform:uppercase;
     color:{INK_2}; margin:18px 0 6px; padding-top:14px; border-top:1px solid {LINE}; }}
+.sb-label {{ font-size:0.8rem; font-weight:600; color:{INK}; margin:8px 0 2px; }}
 .sb-foot {{ font-size:0.74rem; color:{INK_2}; line-height:1.5; margin-top:18px;
     padding-top:12px; border-top:1px solid {LINE}; }}
 </style>""", unsafe_allow_html=True)
@@ -266,11 +268,11 @@ def op_detail_rows(steps, material_factor):
 
 def cost_components(steps, material, batch_size, dims):
     from agents import (_COST_PER_MIN, _MATERIAL_COST_FACTOR,
-                        _count_setup_events, _op_time,
+                        _count_setup_events, _step_time,
                         CHANGEOVER_COST_INR, TOOL_CHANGE_COST_INR,
                         POSITION_CHANGE_COST_INR)
     mat_factor = _MATERIAL_COST_FACTOR.get(material, 1.0)
-    machining = round(sum(_op_time(s, material, dims) * _COST_PER_MIN.get(s, 180)
+    machining = round(sum(_step_time(s, material, dims) * _COST_PER_MIN.get(s, 180)
                           for s in steps if s != CHANGEOVER) * mat_factor, 0)
     co_count = steps.count(CHANGEOVER)
     tc_c, pc_c = _count_setup_events(steps)
@@ -282,6 +284,58 @@ def cost_components(steps, material, batch_size, dims):
     return {"mat_factor": mat_factor, "machining": machining, "tool": tool, "pos": pos,
             "co": co, "co_count": co_count, "co_rate": CHANGEOVER_COST_INR,
             "disc_pct": disc_pct, "disc": disc}
+
+
+def feature_size_prefill(extraction, stock_depth=None) -> dict:
+    """Extraction result -> session values for the Feature sizes inputs:
+    each feature's count (boxes located) and its size read from the callouts."""
+    out = {}
+    if not (extraction or {}).get("success"):
+        return out
+    instances = extraction.get("instances") or {}
+    for f, n in (extraction.get("counts") or {}).items():
+        if f in fs.COUNTABLE and n:
+            out[f"fs_{f}_count"] = int(n)
+    for f in extraction.get("features") or []:
+        read = fs.from_drawing(f, instances.get(f) or [], through_depth=stock_depth)
+        for k, v in read.items():
+            out[f"fs_{f}_{k}"] = float(v)
+    return out
+
+
+def feature_size_inputs(features) -> tuple:
+    """Sidebar inputs: one group per feature that has a size. Returns
+    ({feature: {field: mm}}, {feature: count}) for feature_sizes.build_job."""
+    sized = [f for f in features if fs.size_fields(f)]
+    sizes, counts = {}, {}
+    if not sized:
+        return sizes, counts
+    extraction = st.session_state.get("extraction_result") or {}
+    instances = extraction.get("instances") or {} if extraction.get("success") else {}
+    with st.expander(f"Feature sizes ({len(sized)})", icon=":material/straighten:",
+                     expanded=bool(instances)):
+        st.caption("Size of each feature and how many there are. Time, cost and energy "
+                   "use these; operations not tied to a feature use the stock.")
+        for f in sized:
+            fields = fs.size_fields(f)
+            st.markdown(f"**{f.replace('_', ' ')}** <span style='color:{INK_2};font-size:0.8rem'>· mm</span>",
+                        unsafe_allow_html=True)
+            boxes = [("count", "Count", 1.0)] if f in fs.COUNTABLE else []
+            cols = st.columns(len(fields) + len(boxes))
+            for col, (k, label, default) in zip(cols, boxes + fields):
+                key = f"fs_{f}_{k}"
+                if k == "count":
+                    st.session_state.setdefault(key, 1)
+                    counts[f] = col.number_input(label, min_value=1, max_value=500, step=1, key=key)
+                else:
+                    st.session_state.setdefault(key, float(default))
+                    sizes.setdefault(f, {})[k] = col.number_input(
+                        label, min_value=0.1, max_value=5000.0, step=0.5, format="%g", key=key)
+            several = fs.distinct_sizes(f, instances.get(f) or [])
+            if len(several) > 1:
+                st.caption("Read on the drawing: " + ", ".join(several)
+                           + ". The most common size is used for all.")
+    return sizes, counts
 
 
 def agent_scores(t, c, e, eff):
@@ -860,6 +914,11 @@ with st.sidebar:
                         if val:
                             prefill[dst] = float(val)
                             filled.append(f"{src.replace('_mm', '')} {val:g} mm")
+                    # Counts and callout sizes -> the Feature sizes inputs
+                    prefill.update(feature_size_prefill(
+                        extraction_info, prefill.get("dim_depth", st.session_state.get("dim_depth"))))
+                    if any(k.startswith("fs_") and not k.endswith("_count") for k in prefill):
+                        filled.append("feature sizes from the callouts")
                 st.session_state["prefilled_fields"] = filled
                 if prefill:
                     st.session_state["pending_prefill"] = prefill
@@ -931,6 +990,8 @@ with st.sidebar:
                                        **({"Passes": f"{agreement.get(f, 0)}/{n_pass}",
                                            "Status": "Agreed" if agreement.get(f, 0) >= n_pass else "Verify"}
                                           if n_pass > 1 else {}),
+                                       "Sizes read": ", ".join(fs.distinct_sizes(
+                                           f, (extraction_info.get("instances") or {}).get(f) or [])) or "—",
                                        "Evidence": " | ".join(evidence.get(f, []))}
                                       for f in extraction_info["features"]],
                                      width="stretch", hide_index=True)
@@ -959,7 +1020,7 @@ with st.sidebar:
     analysis_mode = st.radio("Analysis mode", ["Route only", "Full analysis"], horizontal=True,
                              key="analysis_mode",
                              help="Route only uses reference dimensions (Ø25 × 50 mm). "
-                                  "Full analysis uses the part dimensions you enter below.")
+                                  "Full analysis uses the stock and feature sizes you enter below.")
     route_only = analysis_mode == "Route only"
     pref_opts = {
         "Auto — minimise changeovers": "auto",
@@ -981,19 +1042,22 @@ with st.sidebar:
         batch_size = st.number_input("Batch size", min_value=1, max_value=10000, value=500, step=10)
 
     if not route_only:
+        st.markdown('<div class="sb-label">Stock</div>', unsafe_allow_html=True)
         col_d1, col_d2 = st.columns(2)
         with col_d1:
             part_diameter = st.number_input("Diameter (mm)", min_value=1.0,
                 max_value=500.0, step=1.0, key="dim_diameter")
-            part_depth = st.number_input("Depth (mm)", min_value=1.0,
+            part_depth = st.number_input("Thickness (mm)", min_value=1.0,
                 max_value=300.0, step=1.0, key="dim_depth")
         with col_d2:
             part_length = st.number_input("Length (mm)", min_value=1.0,
                 max_value=1000.0, step=1.0, key="dim_length")
             part_width = st.number_input("Width (mm)", min_value=1.0,
                 max_value=500.0, step=1.0, key="dim_width")
-        dims = {"diameter": part_diameter, "length": part_length,
-                "depth": part_depth, "width": part_width}
+        stock = {"diameter": part_diameter, "length": part_length,
+                 "depth": part_depth, "width": part_width}
+        sizes, counts = feature_size_inputs(features)
+        dims = {**stock, "job": fs.build_job(features, sizes, counts, stock)}
     else:
         dims = dict(REFERENCE_DIMS)
 
@@ -1084,7 +1148,8 @@ with st.spinner("Generating, validating and optimising routes…"):
         st.error(f"Tokenization failed: {tok['errors']}", icon=":material/error:")
         st.stop()
 
-    pareto = run_nsga2(material, batch_size, features=features, machine_preference=pref_value, max_routes=30)
+    pareto = run_nsga2(material, batch_size, features=features, machine_preference=pref_value,
+                       max_routes=30, dims=dims)
     evo = getattr(run_nsga2, "last_evolution", None)
     gen_status = getattr(run_nsga2, "last_llm_status", None)
     test_routes = generate_valid_routes(features, max_routes=1, machine_preference=pref_value)

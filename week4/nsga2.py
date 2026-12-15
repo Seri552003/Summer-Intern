@@ -21,6 +21,12 @@ import precedence_graph as pg
 
 random.seed(42)
 
+# Part dimensions / per-feature job for the run in progress (None = reference
+# dimensions, as before). A context variable, so concurrent dashboard sessions
+# do not see each other's part.
+import contextvars
+_RUN_DIMS = contextvars.ContextVar("nsga2_run_dims", default=None)
+
 
 # ── Individual (ek solution) ──────────────────────
 class Individual:
@@ -34,9 +40,10 @@ class Individual:
         self.crowding    = 0.0
 
     def _evaluate(self) -> tuple:
-        t = time_agent(self.steps, self.material)
-        c = cost_agent(self.steps, self.material, self.batch_size)
-        e = energy_agent(self.steps, self.material)
+        dims = _RUN_DIMS.get()
+        t = time_agent(self.steps, self.material, dims)
+        c = cost_agent(self.steps, self.material, self.batch_size, dims)
+        e = energy_agent(self.steps, self.material, dims)
         return (t, c, e)
 
 
@@ -339,7 +346,7 @@ def evolve_population(seed: list, material: str, batch_size: int, features: list
 def run_nsga2(material: str, batch_size: int, features: list = None, max_routes: int = 15,
               machine_preference: str = "auto", tolerance: str = "0.05mm",
               llm_attempts: int = 5, route_generation_mode: str = "llm_first",
-              generations: int = 30, pop_size: int = 24) -> list:
+              generations: int = 30, pop_size: int = 24, dims: dict = None) -> list:
     """
     NSGA-II run karo aur Pareto-optimal routes return karo.
 
@@ -364,7 +371,22 @@ def run_nsga2(material: str, batch_size: int, features: list = None, max_routes:
         crossover, shift mutation, FSM-gated offspring, elitist survival).
         generations=0 -> sirf seed population ka non-dominated sort (purana
         behaviour). Convergence history run_nsga2.last_evolution me milti hai.
+
+    dims:
+        Part dimensions, optionally with a per-feature "job" (sizes x counts,
+        see week1/feature_sizes.py). Every route is scored with them during the
+        evolution itself. None = reference dimensions (the benchmark setting).
     """
+    token = _RUN_DIMS.set(dims)
+    try:
+        return _run_nsga2(material, batch_size, features, max_routes, machine_preference, tolerance,
+                          llm_attempts, route_generation_mode, generations, pop_size)
+    finally:
+        _RUN_DIMS.reset(token)
+
+
+def _run_nsga2(material, batch_size, features, max_routes, machine_preference, tolerance,
+               llm_attempts, route_generation_mode, generations, pop_size):
     features = features or []
     population = []
     llm_status = {"mode": route_generation_mode, "attempts": 0, "llm_valid": 0,

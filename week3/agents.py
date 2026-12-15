@@ -393,6 +393,39 @@ def _count_setup_events(route_steps: list):
 
 
 # ═══════════════════════════════════════════════════
+# PER-FEATURE SIZES (optional)
+# ═══════════════════════════════════════════════════
+# dims may carry "job": [{"feature", "count", "ops", "dims"}, ...] built by
+# week1/feature_sizes.build_job. Then each operation is timed once per
+# instance of every feature it machines, at THAT feature's size (an Ø8 hole
+# drilled 4 times, not the part's Ø50 once). Operations that machine none of
+# the listed features (Facing, Inspection, ...) use the part dimensions.
+# Without "job", every number is exactly as before.
+
+def _job_users(op: str, dims: dict) -> list:
+    return [j for j in (dims or {}).get("job") or [] if op in j["ops"]]
+
+
+def _step_time(op: str, material: str, dims: dict) -> float:
+    users = _job_users(op, dims)
+    if users:
+        return round(sum(j["count"] * _op_time(op, material, j["dims"]) for j in users), 2)
+    return _op_time(op, material, dims)
+
+
+def _step_energy(op: str, dims: dict) -> float:
+    users = _job_users(op, dims)
+    n = sum(j["count"] for j in users) if users else 1
+    return _BASE_ENERGY.get(op, 0.3) * n
+
+
+def step_times(route_steps: list, material: str, dims: dict = None) -> list:
+    """[(operation, machining min)] for a route -- per feature size and count when dims has a job."""
+    dims = dims or {"diameter": 25.0, "length": 50.0, "depth": 20.0, "width": 20.0}
+    return [(s, _step_time(s, material, dims)) for s in route_steps if s != "--- Machine Changeover ---"]
+
+
+# ═══════════════════════════════════════════════════
 # TIME AGENT (dimension-based)
 # ═══════════════════════════════════════════════════
 def time_agent(route_steps: list, material: str,
@@ -406,7 +439,7 @@ def time_agent(route_steps: list, material: str,
         dims = {"diameter": 25.0, "length": 50.0, "depth": 20.0, "width": 20.0}
 
     machining = sum(
-        _op_time(s, material, dims)
+        _step_time(s, material, dims)
         for s in route_steps if s != "--- Machine Changeover ---"
     )
     changeovers = route_steps.count("--- Machine Changeover ---")
@@ -468,7 +501,7 @@ def cost_agent(route_steps: list, material: str,
 
     # Machining cost = time × rate per minute
     machining_cost = sum(
-        _op_time(s, material, dims) * _COST_PER_MIN.get(s, 180)
+        _step_time(s, material, dims) * _COST_PER_MIN.get(s, 180)
         for s in route_steps
         if s != "--- Machine Changeover ---"
     )
@@ -495,7 +528,7 @@ def energy_agent(route_steps: list, material: str,
                  dims: dict = None) -> float:
     factor = _MATERIAL_ENERGY_FACTOR.get(material, 1.0)
     machining = sum(
-        _BASE_ENERGY.get(s, 0.3) for s in route_steps
+        _step_energy(s, dims) for s in route_steps
         if s != "--- Machine Changeover ---"
     )
     changeovers = route_steps.count("--- Machine Changeover ---")
@@ -545,7 +578,7 @@ def time_breakdown(route_steps: list, material: str,
         dims = {"diameter": 25.0, "length": 50.0, "depth": 20.0, "width": 20.0}
 
     machining = sum(
-        _op_time(s, material, dims)
+        _step_time(s, material, dims)
         for s in route_steps if s != "--- Machine Changeover ---"
     )
     changeovers = route_steps.count("--- Machine Changeover ---")

@@ -9,7 +9,7 @@ Department of Mechanical Engineering, IIT Kharagpur · Supervised by Prof. Sankh
 
 ## 📌 Project Status
 
-**Weeks 1–6 Complete** | 243/243 Tests Passing | 200/200 Parts Planned | Interactive UI Live
+**Weeks 1–6 Complete** | 272/272 Tests Passing | 200/200 Parts Planned | Interactive UI Live
 
 | Week   | Module                                                  | Status      |
 | ------ | -------------------------------------------------------- | ----------- |
@@ -85,7 +85,7 @@ An **LLM Planner** (Qwen3.8-27B via Groq) runs alongside the Route Builder as an
 - **Image-driven feature extraction** — a VLM reads the uploaded 2D drawing and identifies machining features automatically; the user can review and edit before running the pipeline.
 - **Completeness by construction** — a route is built feature-by-feature from a Feature-to-Operations mapping and a precedence graph, so a requested feature can never be silently omitted.
 - **Machine-aware by default** — operations are grouped onto a single machine wherever the feature set allows, and a changeover is introduced only when genuinely unavoidable.
-- **Physically grounded costing** — time and cost are derived from real manufacturing formulas (cutting speed, feed rate, multi-pass depth) using the part's actual dimensions and material, not fixed lookups.
+- **Physically grounded costing** — time and cost are derived from real manufacturing formulas (cutting speed, feed rate, multi-pass depth) using the part's actual dimensions and material, not fixed lookups. Each feature's operations are timed at **that feature's own size** and multiplied by **how many there are** (four Ø8 holes are four Ø8 drillings, not one drilling the size of the part); operations not tied to a feature use the stock size. A counterbore's or countersink's pilot hole is not charged twice when the part's holes are already listed.
 - **No hidden numbers** — every total (time, cost) is decomposed into its components, and every tool/position change is individually traceable to its cause.
 - **Trade-offs shown, not hidden** — multi-objective optimization surfaces the full set of good routes (the Pareto front), letting the user decide what matters most for a given job.
 - **AI is verified, not trusted** — an LLM-generated route is checked against the exact same correctness rules as every rule-based route before it is ever used.
@@ -112,7 +112,8 @@ The most distinctive user-facing feature of the system: instead of manually sele
    - **part type** (rotational / prismatic);
    - **title block** (material, general tolerance);
    - main **dimensions** (if written);
-   - **instances**: one pixel box per physical Hole, Counterbore, Countersink, Slot, Pocket, Keyway and Boss (four bolt holes → four boxes), drawn in the view that shows its true shape.
+   - **instances**: one pixel box per physical Hole, Counterbore, Countersink, Slot, Pocket, Keyway and Boss (four bolt holes → four boxes), drawn in the view that shows its true shape;
+   - each instance's **size, as written on its callout** (prompt version 4): "4X Ø8 THRU" → Ø8, through; "CBORE Ø14 ↧ 8" → Ø14 × 8 deep; a pocket's length × width × depth. Sizes are never measured from the picture: a field with no written value is left out. Sizes are checked (0.1–5000 mm; "Ø8 mm" strings are cleaned to 8) and carried through pass merging and tiling with their boxes.
 
    Feature names are matched to the vocabulary, tolerating case and spacing (e.g. "gear teeth" → `Gear_Teeth`). Unrecognized terms are rejected and shown separately.
 5. **Consistency checks:** lathe-only features on a part both passes call prismatic are flagged, as is disagreement between passes about the part type. Flagged features are not removed; the user decides.
@@ -125,7 +126,7 @@ The most distinctive user-facing feature of the system: instead of manually sele
    Each tile owns a "core": its share of the sheet, with every overlap split at its middle. A box is kept only from the tile whose core holds its centre, so features in an overlap are not counted twice. A feature cut by a tile edge is boxed in pieces by its neighbouring tiles, and the pieces are joined back into one box.
 
    **The overview decides what is counted; the tiles decide where.** A tile can hold only one view of a part, for example a flange's side view, and box its holes there although they are already boxed in the front view on another tile. The first real run showed this (13 holes on the sheet, 16 counted from tiles alone). So each overview instance takes the sharper box of its matching tile instance, or keeps its own if no tile found it. Tile boxes with no overview instance are not counted; the dashboard shows them dotted as "check". `VLM_TILING=on` tiles with either model; `off` never tiles.
-9. **Title block → sidebar:** material is mapped to the 7 system materials (e.g. "EN8" → Steel, "Al 6061" → Aluminum). Tolerance is snapped to the nearest dropdown option (e.g. "±0.008" → 0.01mm). Dimensions are range-checked. All three are pre-filled into the sidebar, where the user can change them.
+9. **Title block → sidebar:** material is mapped to the 7 system materials (e.g. "EN8" → Steel, "Al 6061" → Aluminum). Tolerance is snapped to the nearest dropdown option (e.g. "±0.008" → 0.01mm). Dimensions are range-checked. All three are pre-filled into the sidebar, where the user can change them. Each feature's **count** (boxes located) and **size** (the most common size read on its callouts; a THRU hole takes the part's thickness as its depth) pre-fill that feature's inputs under *Feature sizes*. When one feature has several sizes on the drawing (e.g. "Ø10 ×2, Ø6 ×2"), the panel says so.
 10. Detected features are pre-filled into a **confirmation multiselect**. The details panel shows, for each feature, its count, its evidence and (with two passes) how many passes saw it; features seen in only one pass are marked "please verify". The dashboard's **Drawing review** shows the uploaded drawing as soon as it is uploaded (a PDF's first page too). After extraction it adds an outline around every located feature, dashed when only one of two passes found it. It also shows the counts and, for a tiled sheet, dotted lines where the tiles meet.
 11. Results are **cached** by image content, prompt version, provider, model, passes and tiling, so re-extracting the same drawing costs no API calls and gives the same answer. Only results where every pass succeeded are cached.
 12. Groq free-tier rate limits (HTTP 429) are handled automatically by retrying with a smaller token budget. A spent quota, an empty Claude credit balance or missing credentials stop the extraction with a clear message instead of retrying.
@@ -150,7 +151,7 @@ python evaluate_extraction.py --provider anthropic                            # 
 python evaluate_extraction.py --provider anthropic --model claude-sonnet-5-5  # another Claude model
 ```
 
-The evaluation always runs both passes, so all three modes (geometry, annotation, union) are scored from one run. For Claude, sign in once with `ant auth login`, or put `ANTHROPIC_API_KEY=...` in `week6/.env` (it is git-ignored). A full run is 38 requests (19 drawings × 2 passes); at effort `low` it costs about $1.50–2.50 on Claude Opus 5.5 (about 4,700 input tokens per request, of which 2,835 are the image), and less on Sonnet or Haiku. The report prints the tokens used and the estimated cost. Claude results are written to `data/vlm_eval_results_anthropic.json` and `data/vlm_eval_report_anthropic.md`, so the Groq results are kept.
+The evaluation always runs both passes, so all three modes (geometry, annotation, union) are scored from one run. For Claude, sign in once with `ant auth login`, or put `ANTHROPIC_API_KEY=...` in `week6/.env` (it is git-ignored). A full run is 38 requests (19 drawings × 2 passes); at effort `low` the last run on Claude Opus 5.5 cost about $1.20 (about 5,700 input tokens per request, of which 2,835 are the image), and less on Sonnet or Haiku. The report prints the tokens used and the estimated cost. Claude results are written to `data/vlm_eval_results_anthropic.json` and `data/vlm_eval_report_anthropic.md`, so the Groq results are kept.
 
 Groq's free tier has a **daily** token quota, which covers about 20 drawings (two passes each). When it is reached, the run stops, saves what it has, and tells you to finish later with `--resume`. Drawings whose extraction failed (API error or quota) are listed as "not scored" rather than counted as misses, and all three modes are compared on the same set of fully completed drawings.
 
@@ -158,7 +159,8 @@ The script reports **precision, recall, F1 and exact-match rate** for the geomet
 
 For the countable features it also reports, for each mode:
 - **count accuracy** and **count MAE** over every (drawing, feature) pair, and the share of drawings where every count is right;
-- **box localization**: a predicted box matches a true instance if its centre lies inside one of that instance's view boxes (with a small margin); each true instance can be matched once. From this come box **precision, recall and F1**, the mean IoU of the matches and the share of matches with IoU ≥ 0.5.
+- **box localization**: a predicted box matches a true instance if its centre lies inside one of that instance's view boxes (with a small margin); each true instance can be matched once. From this come box **precision, recall and F1**, the mean IoU of the matches and the share of matches with IoU ≥ 0.5;
+- **sizes read from callouts** (prompt version 4 onwards): for every matched box, each size field the label has (diameter, depth, length, width, height, through) is scored as correct (within 1 %, at least 0.05 mm), wrong or missing. `labels.json` holds the true callout size of every instance; wrong reads are listed in the report.
 
 ### Results (19 labelled drawings)
 
@@ -278,7 +280,7 @@ The selected route is run through an explicit finite-state machine (see [FSM Val
 
 ### Step 8 — Dashboard Output
 
-The sidebar is organised in three steps: **Drawing & features** (upload a PNG / JPG / PDF drawing and extract, or select features manually), **Planning** (Route only / Full analysis, machine strategy) and **Part** (material, tolerance, batch size, dimensions; pre-filled from the drawing's title block). The landing page shows the system's key figures (live from the code and the benchmark files) and the five pipeline stages. The figures include drawing-reading accuracy for both vision models (feature F1, and features counted and located). As soon as a drawing is uploaded, a **Drawing review** section shows it. After **Extract features**, the review adds an outline around each located hole, slot, pocket and so on, plus the counts. Uploading another file clears the previous file's results.
+The sidebar is organised in three steps: **Drawing & features** (upload a PNG / JPG / PDF drawing and extract, or select features manually), **Planning** (Route only / Full analysis, machine strategy) and **Part** (material, tolerance, batch size, the **stock** size, and **Feature sizes**: one group per selected feature with its size and, for repeated features, its count; pre-filled from the drawing's title block and callouts). The landing page shows the system's key figures (live from the code and the benchmark files) and the five pipeline stages. The figures include drawing-reading accuracy for both vision models (feature F1, and features counted and located). As soon as a drawing is uploaded, a **Drawing review** section shows it. After **Extract features**, the review adds an outline around each located hole, slot, pocket and so on, plus the counts. Uploading another file clears the previous file's results.
 
 A generated plan opens with a KPI row (cycle time, unit cost, energy, efficiency, changeovers) and the **optimal operation sequence**: numbered steps colour-coded by machine (lathe, milling, lathe-or-mill, any machine; changeovers dashed), plus completeness and FSM verdicts. When a drawing was uploaded, the **drawing review** (drawing, boxes, counts) follows directly on the page. Details are in four tabs:
 
@@ -304,6 +306,8 @@ Charts use one colour-vision-safe palette and a shared Plotly template. The them
 | Constraint handling | Every offspring must pass the **FSM** and the completeness check, or it is discarded |
 | Survival | Elitist (μ + λ): merge parents and offspring, non-dominated sort, truncate the last front by crowding distance |
 | Convergence metric | Exact 3-objective **hypervolume** (normalized), recorded every generation |
+
+Routes are scored with the part's own stock and feature sizes (Full analysis), the same numbers the results page shows, so the optimiser ranks routes for this part rather than for the reference part.
 
 Operators only reorder operations **inside** a machine segment, so machine grouping (changeover count) is never broken. `generations=0` reproduces the old behaviour (non-dominated sort of the seed routes only).
 
@@ -532,14 +536,17 @@ python final_report.py
 | Week 1 — Count & box scoring, per-provider runs, real-drawing labels | 17 | ✅ All Passing |
 | Week 1 — Large-sheet tiling (overview check, second views) & large-sheet evaluation | 25 | ✅ All Passing |
 | Week 1 — Ground-truth counts & boxes        | 7     | ✅ All Passing |
+| Week 1 — Sizes read from callouts (cleaning, merging, tiling, scoring) | 16 | ✅ All Passing |
 | Week 2 — Planner                            | 6     | ✅ All Passing |
 | Week 3 — Multi-Agent Eval                   | 13    | ✅ All Passing |
+| Week 3 — Feature sizes & counts in time / cost / energy | 9 | ✅ All Passing |
 | Week 4 — NSGA-II & FSM (original)           | 12    | ✅ All Passing |
 | Week 4 — FSM states & NSGA-II evolution     | 13    | ✅ All Passing |
 | Week 5 — Self-Correction                    | 12    | ✅ All Passing |
 | Week 6 — End-to-end 200-part benchmark      | 4     | ✅ All Passing |
 | Week 6 — Dashboard drawing review (upload, PDF, tiles, results page, KPIs, drawing reader) | 10 | ✅ All Passing |
-| **Total**                                   | **243**| **✅ All Passing** |
+| Week 6 — Dashboard feature sizes (inputs per feature, prefill from drawing, plan uses them) | 4 | ✅ All Passing |
+| **Total**                                   | **272**| **✅ All Passing** |
 
 All tests run offline: the Groq and Anthropic clients, the vision model and the LLM planner are replaced by stubs.
 
@@ -555,7 +562,7 @@ All tests run offline: the Groq and Anthropic clients, the vision model and the 
 | Dataset                        | 200 parts across 19 realistic manufacturing archetypes |
 | Optimization objectives        | 3 — Time, Cost, Energy (NSGA-II, 30 generations)     |
 | Pipeline success              | 200 / 200 parts (FSM-accepted + feature-complete)    |
-| Tests                         | 243 / 243 passing                                    |
+| Tests                         | 272 / 272 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq; Claude as an alternative VLM   |
 | VLM feature extraction        | F1 95.0 % (Qwen, 2 passes) / 99.3 % (Claude, 1 pass) on 19 labelled drawings; title block 100 % |
