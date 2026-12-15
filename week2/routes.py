@@ -30,6 +30,7 @@ OPERATIONS_LATHE = [
     "Center Drilling", "Drilling", "Boring", "Internal Grooving", "Reaming",
     "Tapping", "Counterboring", "Countersinking", "External Threading",
     "Contour Turning", "Undercutting", "Eccentric Turning", "Polishing/Burnishing",
+    "Keyway Broaching",
 ]
 
 OPERATIONS_MILLING = [
@@ -43,7 +44,7 @@ OPERATIONS_MILLING = [
 # In operations ka Lathe/Milling dono machines pe hona common hai (subset of LATHE)
 OPERATIONS_SHARED = [
     "Center Drilling", "Drilling", "Boring", "Reaming", "Tapping",
-    "Counterboring", "Countersinking", "Chamfering",
+    "Counterboring", "Countersinking", "Chamfering", "Keyway Broaching",
 ]
 
 # Har route me universal step — legacy 77/77 routes me ye HAMESHA last step hai

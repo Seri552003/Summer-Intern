@@ -4,7 +4,7 @@
 # UPDATED: Live validation ab ek explicit ProcessPlanFSM (states:
 # START -> SETUP -> MACHINING <-> CHANGEOVER -> INSPECTED) hai jiske
 # transition guards precedence_graph.py ke shared rules use karte hain
-# (41 operations). Purana rigid 8-operation VALID_TRANSITIONS table sirf
+# (42 operations). Purana rigid 8-operation VALID_TRANSITIONS table sirf
 # LEGACY REFERENCE ke roop me neeche rakha gaya hai.
 
 import sys
@@ -14,14 +14,14 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../w
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../week2")))
 
 import precedence_graph as pg
-from routes import ALL_OPERATIONS  # 41 canonical operations — single source of truth
+from routes import ALL_OPERATIONS  # 42 canonical operations — single source of truth
 
 
 # ════════════════════════════════════════════════════
 # LEGACY REFERENCE — ab live validation me use nahi hota
 # ════════════════════════════════════════════════════
 # Ye purana 8-operation-only rigid state-machine tha. precedence_graph.py
-# isse zyada comprehensive hai (41 ops, non-adjacent pairs bhi check karta
+# isse zyada comprehensive hai (42 ops, non-adjacent pairs bhi check karta
 # hai), isliye validate_sequence() ab isse use nahi karta. Reference ke
 # liye rakha gaya hai.
 _LEGACY_VALID_TRANSITIONS = {
@@ -61,7 +61,7 @@ _LEGACY_VALID_TRANSITIONS = {
 #     koi bhi aur event                 -->  REJECT
 #
 #   GUARD (machining op ke liye):
-#     (a) operation canonical 41-op registry me hona chahiye
+#     (a) operation canonical 42-op registry me hona chahiye
 #     (b) operation pehle route me nahi aaya ho (duplicate nahi)
 #     (c) precedence_graph.py ke jitne bhi prerequisites IS route ka hissa
 #         hain, wo sab pehle complete ho chuke hon

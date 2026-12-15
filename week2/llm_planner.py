@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../w
 
 from dotenv import load_dotenv
 from groq import Groq
-from feature_vocab import FEATURE_TO_OPERATIONS
+from feature_vocab import FEATURE_TO_OPERATIONS, FEATURE_FORMS, current_forms
 
 load_dotenv()
 
@@ -31,7 +31,22 @@ def _get_valid_operations_list() -> str:
     for feat_data in FEATURE_TO_OPERATIONS.values():
         for alt in feat_data["alternatives"]:
             all_ops.update(alt)
+    for forms in FEATURE_FORMS.values():
+        for form in forms.values():
+            for alt in form["alternatives"]:
+                all_ops.update(alt)
     return ", ".join(sorted(all_ops))
+
+
+def _forms_note(features: list) -> str:
+    """How the drawing says some features are made, e.g. a keyway in a bore."""
+    lines = []
+    for f, form in current_forms().items():
+        if f in features:
+            info = FEATURE_FORMS[f][form]
+            ops = " or ".join(" + ".join(a) for a in info["alternatives"])
+            lines.append(f"- {f} ({info['label'].lower()}): must be made by {ops}")
+    return ("\nHow these features are made:\n" + "\n".join(lines) + "\n") if lines else ""
 
 
 SYSTEM_PROMPT = """You are a manufacturing process planning expert. Your job is to generate a step-by-step machining process plan for a given part.
@@ -68,7 +83,7 @@ def generate_process_plan(material: str, features: list,
     user_prompt = (
         f"Generate a machining process plan for:\n"
         f"Material: {material}\nFeatures: {feat_str}\n"
-        f"Tolerance: {tolerance}\nBatch Size: {batch_size}\n\n"
+        f"Tolerance: {tolerance}\nBatch Size: {batch_size}\n{_forms_note(features)}\n"
         f"Output ONLY a JSON array of operation names."
     )
 

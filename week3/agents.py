@@ -138,6 +138,7 @@ _MAX_DEPTH_PER_PASS = {
     "Helical Milling": 3.0,
     "Corner Rounding/Filleting": 3.0,
     "Engraving": 0.3,                   # Very shallow
+    "Keyway Broaching": 0.08,           # Radial depth per stroke (CNC broaching / slotting)
 }
 
 
@@ -239,9 +240,17 @@ def _op_time(op: str, material: str, dims: dict) -> float:
         t = dp / (f_d * max(N, 1))
         return round(t * passes, 2)
 
+    if op in ("Keyway Broaching",):
+        # A broaching / slotting tool takes many shallow strokes along the hub
+        # (length L), each out and back at ~8 m/min.
+        strokes = passes
+        t = strokes * 2 * (L + 10) / 8000
+        return round(max(t, 0.3), 2)
+
     # ── MILLING GROUP ─────────────────────────────
     if op in _CUTTER_DIA:
-        D_c = _CUTTER_DIA[op]
+        # a slot or keyway is cut by an end mill as wide as it is (dims "cutter")
+        D_c = dims.get("cutter") or _CUTTER_DIA[op] if op == "Slot Milling" else _CUTTER_DIA[op]
         z   = _CUTTER_TEETH[op]
         N   = (Vc_m * 1000) / (math.pi * max(D_c, 1))
         Vf  = fz_m * z * N  # table feed (mm/min)
@@ -314,6 +323,7 @@ _BASE_COST_USD = {
     "Undercutting": 10,
     "Eccentric Turning": 20,
     "Polishing/Burnishing": 11,
+    "Keyway Broaching": 15,
     "Face Milling": 12,
     "Slab/Peripheral Milling": 18,
     "Surface Contouring": 28,
@@ -342,7 +352,7 @@ _BASE_ENERGY = {
     "Grooving/Necking": 0.30, "Parting-off": 0.20, "Knurling": 0.15, "Forming": 0.30,
     "Internal Grooving": 0.35, "Tapping": 0.25, "Counterboring": 0.20,
     "Countersinking": 0.18, "Contour Turning": 0.55, "Undercutting": 0.20,
-    "Eccentric Turning": 0.50, "Polishing/Burnishing": 0.20,
+    "Eccentric Turning": 0.50, "Polishing/Burnishing": 0.20, "Keyway Broaching": 0.30,
     "Face Milling": 0.35, "Slab/Peripheral Milling": 0.55, "Surface Contouring": 0.70,
     "Slot Milling": 0.35, "T-Slot Milling": 0.40, "Dovetail Milling": 0.38,
     "Woodruff Keyway Milling": 0.25, "Pocket Milling": 0.45, "Profile Milling": 0.40,
@@ -470,6 +480,7 @@ _COST_PER_MIN = {
     "Counterboring": _inr(238), "Countersinking": _inr(286),
     "Contour Turning": _inr(175), "Undercutting": _inr(238),
     "Eccentric Turning": _inr(174), "Polishing/Burnishing": _inr(175),
+    "Keyway Broaching": _inr(230),
     # Milling operations (₹/min)
     "Face Milling": _inr(191), "Slab/Peripheral Milling": _inr(172),
     "Surface Contouring": _inr(178), "Slot Milling": _inr(191),

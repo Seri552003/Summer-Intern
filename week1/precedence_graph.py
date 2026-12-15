@@ -75,6 +75,10 @@ NEW_FEATURE_EDGES = [
     ("External Threading", "Parting-off"),
     ("Knurling", "Parting-off"),
     ("Boring", "Parting-off"),
+    # a keyway in a bore is broached after the bore is finished
+    ("Drilling", "Keyway Broaching"),
+    ("Boring", "Keyway Broaching"),
+    ("Reaming", "Keyway Broaching"),
 ]
 
 # Final live graph — ye hi route_builder.py use karega

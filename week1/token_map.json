@@ -101,6 +101,7 @@
     "Form Milling":                 538,
     "Helical Milling":              539,
     "Engraving":                    540,
-    "Inspection":                   541
+    "Inspection":                   541,
+    "Keyway Broaching":             542
   }
 }

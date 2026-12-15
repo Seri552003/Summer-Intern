@@ -11,7 +11,7 @@
 #
 # dims is what agents._op_time reads: diameter / length / depth / width (mm).
 
-from feature_vocab import FEATURE_TO_OPERATIONS
+import feature_vocab as fv
 
 # Fields a user can enter for each feature: (key, label, default mm).
 # "count" is offered for features that come in several identical copies.
@@ -36,6 +36,8 @@ SIZE_FIELDS = {
     "Groove":          [("diameter", "Ø", 20.0), ("depth", "Depth", 2.0)],
     "Face_Groove":     [("diameter", "Ø", 40.0), ("depth", "Depth", 3.0)],
     "Undercut":        [("diameter", "Ø", 18.0), ("depth", "Depth", 1.5)],
+    # a free-form profile is milled round its outline: its envelope and depth
+    "Contour_3D":      [("length", "Length", 60.0), ("width", "Width", 50.0), ("depth", "Depth", 15.0)],
 }
 COUNTABLE = {"Hole", "Reamed_Hole", "Counterbore", "Countersink", "Spotface", "Internal_Thread",
              "Slot", "Keyway", "Pocket", "Boss", "Groove", "T_Slot"}
@@ -61,8 +63,8 @@ def default_size(feature: str) -> dict:
     return {k: v for k, _label, v in size_fields(feature)}
 
 
-def feature_ops(feature: str) -> set:
-    return {op for chain in FEATURE_TO_OPERATIONS.get(feature, {}).get("alternatives", []) for op in chain}
+def feature_ops(feature: str, forms: dict = None) -> set:
+    return {op for chain in fv.alternatives_for(feature, forms) for op in chain}
 
 
 def op_dims(feature: str, size: dict, stock: dict) -> dict:
@@ -87,7 +89,17 @@ def op_dims(feature: str, size: dict, stock: dict) -> dict:
             d["depth"] = max((stock.get("diameter", 25.0) - s["diameter"]) / 2, 0.5)
         return d
     d.update({k: s[k] for k in ("diameter", "length", "width", "depth") if k in s})
+    if feature in ("Slot", "Keyway") and "width" in s:
+        d["cutter"] = s["width"]                   # end mill as wide as the slot
     return d
+
+
+def drawing_form(feature: str, instances: list):
+    """The form read most often for a feature's instances (e.g. a keyway's
+    "rounded" / "internal"), or None."""
+    forms = [(i.get("size") or {}).get("form") for i in instances]
+    forms = [f for f in forms if f in fv.FEATURE_FORMS.get(feature, {})]
+    return max(set(forms), key=forms.count) if forms else None
 
 
 def from_drawing(feature: str, instances: list, through_depth: float = None) -> dict:
@@ -127,19 +139,21 @@ def distinct_sizes(feature: str, instances: list) -> list:
     return [f"{t} ×{n}" for t, n in seen.items()]
 
 
-def build_job(features: list, sizes: dict = None, counts: dict = None, stock: dict = None) -> list:
+def build_job(features: list, sizes: dict = None, counts: dict = None, stock: dict = None,
+              forms: dict = None) -> list:
     """
     The part's features -> per-operation inputs for the agents.
     sizes  = {feature: {"diameter": mm, ...}}  (missing fields: defaults)
     counts = {feature: n}                      (missing: 1)
     stock  = {"diameter", "length", "depth", "width"} of the whole part
+    forms  = {feature: form} (feature_vocab.FEATURE_FORMS), e.g. a keyway in a bore
     """
     sizes, counts = sizes or {}, counts or {}
     stock = dict(stock or {"diameter": 25.0, "length": 50.0, "depth": 20.0, "width": 20.0})
     has_holes = any(f in HOLE_FEATURES for f in features)
     job = []
     for f in features:
-        ops = feature_ops(f)
+        ops = feature_ops(f, forms)
         if has_holes and f not in HOLE_FEATURES:
             ops -= PILOT_OPS
         size = {**default_size(f), **{k: v for k, v in (sizes.get(f) or {}).items() if v}} \

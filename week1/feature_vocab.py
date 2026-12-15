@@ -287,6 +287,67 @@ FEATURE_TO_OPERATIONS = {
 }
 
 # ============================================================
+# 2b. FEATURE FORMS (what the drawing shows about HOW it is made)
+# ============================================================
+# A keyway can be made several ways, and its drawing says which: a closed
+# keyway with rounded ends is cut by an end mill as wide as the keyway (the
+# round ends are the cutter's shape); a keyway that runs out at a shaft end is
+# slot-milled; a half-moon one needs a Woodruff cutter; one cut inside a bore
+# (gear, pulley, cam hub) cannot be milled and is broached or slotted (on a
+# CNC lathe or mill with the spindle locked). Without a form, a keyway keeps
+# both milling alternatives.
+FEATURE_FORMS = {
+    "Keyway": {
+        "rounded":  {"label": "Closed, rounded ends", "machine": "Milling",
+                     "alternatives": [["Slot Milling"]]},
+        "open":     {"label": "Runs out at the end", "machine": "Milling",
+                     "alternatives": [["Slot Milling"]]},
+        "woodruff": {"label": "Woodruff (half-moon)", "machine": "Milling",
+                     "alternatives": [["Woodruff Keyway Milling"]]},
+        "internal": {"label": "In a bore (hub)", "machine": "Both",
+                     "alternatives": [["Keyway Broaching"]]},
+    },
+}
+
+# The forms of the part being planned, e.g. {"Keyway": "internal"}. Set with
+# `with feature_options({...}):` around route generation, optimisation and
+# validation, so every module sees the same alternatives.
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_FORMS = ContextVar("feature_forms", default=None)
+
+
+def clean_forms(options: dict) -> dict:
+    """Keep only known feature -> form pairs."""
+    return {f: v for f, v in (options or {}).items() if v in FEATURE_FORMS.get(f, {})}
+
+
+@contextmanager
+def feature_options(options: dict):
+    token = _FORMS.set(clean_forms(options) or None)
+    try:
+        yield
+    finally:
+        _FORMS.reset(token)
+
+
+def set_forms(options: dict):
+    """Set the forms for the rest of this run (a Streamlit script run sets
+    them on every run, so they never leak between runs)."""
+    return _FORMS.set(clean_forms(options) or None)
+
+
+def current_forms() -> dict:
+    return dict(_FORMS.get() or {})
+
+
+def _form(feature: str, forms: dict = None):
+    forms = current_forms() if forms is None else clean_forms(forms)
+    return FEATURE_FORMS.get(feature, {}).get(forms.get(feature))
+
+
+# ============================================================
 # 3. HELPER FUNCTIONS
 # ============================================================
 
@@ -310,14 +371,22 @@ def get_operations_for_feature(feature: str) -> list:
         raise ValueError(
             f"'{feature}' vocabulary me nahi hai. Valid features: {get_all_features()}"
         )
-    return FEATURE_TO_OPERATIONS[feature]["alternatives"]
+    form = _form(feature)
+    return form["alternatives"] if form else FEATURE_TO_OPERATIONS[feature]["alternatives"]
+
+
+def alternatives_for(feature: str, forms: dict = None) -> list:
+    """Alternatives of a feature for the given forms (None: the current ones)."""
+    form = _form(feature, forms)
+    return form["alternatives"] if form else FEATURE_TO_OPERATIONS.get(feature, {}).get("alternatives", [])
 
 
 def get_machine_type(feature: str) -> str:
     """Feature konsi machine (Lathe / Milling / Both) pe banta hai, ye batata hai."""
     if not is_valid_feature(feature):
         raise ValueError(f"'{feature}' vocabulary me nahi hai.")
-    return FEATURE_TO_OPERATIONS[feature]["machine"]
+    form = _form(feature)
+    return form["machine"] if form else FEATURE_TO_OPERATIONS[feature]["machine"]
 
 
 def get_required_operations_set(features: list) -> set:

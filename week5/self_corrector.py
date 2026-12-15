@@ -5,7 +5,7 @@
 #   1. Broken import fix (VALID_TRANSITIONS -> hata diya)
 #   2. DESTRUCTIVE bug fix: "unknown op removal" 8-op list use karta tha,
 #      isse naye operations (Tapping, Pocket Milling...) galti se DELETE
-#      ho jaate the correction ke dauraan. Ab 41-op registry use karta hai.
+#      ho jaate the correction ke dauraan. Ab 42-op registry use karta hai.
 #   3. NAYA PRIMARY METHOD: agar original `features` diye gaye hain, seedha
 #      Route Builder se guaranteed-valid replacement route milta hai —
 #      1 hi attempt me, order-violations bhi automatically theek.
@@ -23,7 +23,7 @@ from error_detector import detect_errors
 from routes import ALL_OPERATIONS
 
 MAX_CORRECTION_ATTEMPTS = 3
-ALL_KNOWN_OPS = set(ALL_OPERATIONS)  # 41 canonical operations
+ALL_KNOWN_OPS = set(ALL_OPERATIONS)  # 42 canonical operations
 
 
 def self_correct(steps: list, features: list = None, verbose: bool = True) -> dict:
@@ -109,7 +109,7 @@ def self_correct(steps: list, features: list = None, verbose: bool = True) -> di
 
         prev = list(current)
 
-        # Fix 1: Remove unknown operations (ab 41-op registry se — genuinely unknown hi hatega)
+        # Fix 1: Remove unknown operations (ab 42-op registry se — genuinely unknown hi hatega)
         current = [s for s in current if s in ALL_KNOWN_OPS]
         if len(current) != len(prev):
             changes_made.append("Removed unknown operations")

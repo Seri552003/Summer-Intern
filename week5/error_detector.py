@@ -3,7 +3,7 @@
 # Week 5 | LLM-CAPP Project
 # FIXED: (1) "VALID_TRANSITIONS" import tootne wala tha kyunki fsm_validator.py
 #        me ab wo "_LEGACY_VALID_TRANSITIONS" hai. (2) ALL_KNOWN_OPS sirf 8
-#        operations tak limited tha — ab routes.py ke 41-operation registry
+#        operations tak limited tha — ab routes.py ke 42-operation registry
 #        se aata hai, isliye naye operations (Tapping, Pocket Milling, etc.)
 #        false-positive "UNKNOWN_OPERATION" error nahi denge.
 
@@ -26,7 +26,7 @@ ERROR_TYPES = {
     "DUPLICATE_OPERATION": "Ek hi operation baar baar repeat ho raha hai",
 }
 
-ALL_KNOWN_OPS = set(ALL_OPERATIONS)  # 41 canonical operations — routes.py se, single source of truth
+ALL_KNOWN_OPS = set(ALL_OPERATIONS)  # 42 canonical operations — routes.py se, single source of truth
 
 
 def detect_errors(steps: list) -> dict:
