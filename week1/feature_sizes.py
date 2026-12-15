@@ -102,10 +102,33 @@ def drawing_form(feature: str, instances: list):
     return max(set(forms), key=forms.count) if forms else None
 
 
+# Turned down from the stock, so always smaller than it: a Ø read for one of
+# these that is as large as the stock is the stock's own Ø, not the feature's.
+SMALLER_THAN_STOCK = ("Step",)
+
+
+def below_stock(feature: str, reads: list, stock_diameter: float = None) -> list:
+    """Drops the sizes read for a step that are not smaller than the stock Ø
+    (a callout next to the step that gives the main Ø, e.g. Ø40 on a Ø40 shaft)."""
+    if feature not in SMALLER_THAN_STOCK or not stock_diameter:
+        return reads
+    def dia(r):
+        v = (r.get("size") or {}).get("diameter_mm")
+        return v if isinstance(v, (int, float)) else None
+    return [r for r in reads if dia(r) is None or dia(r) < float(stock_diameter) - 0.01]
+
+
+# Drafting convention: a hole whose callout gives no depth goes through. The
+# same Ø20 H7 THRU bore can be read as Hole, Reamed_Hole and Bore, with THRU
+# kept only on the boxed Hole; the other two must not fall back to a default depth.
+THROUGH_UNLESS_DEPTH = {"Hole", "Reamed_Hole", "Bore"}
+
+
 def from_drawing(feature: str, instances: list, through_depth: float = None) -> dict:
     """Instances read from a drawing -> one size for the feature: the most
     common value of each field. A THRU hole or slot takes the part's thickness
-    (through_depth) as its depth when no depth is written."""
+    (through_depth) as its depth when no depth is written, and so does a hole,
+    reamed hole or bore whose Ø is written without a depth."""
     out = {}
     keys = {k for k, _l, _d in size_fields(feature)}
     for src, dst in FROM_DRAWING.items():
@@ -116,7 +139,8 @@ def from_drawing(feature: str, instances: list, through_depth: float = None) -> 
         if vals:
             out[dst] = max(set(vals), key=lambda v: (vals.count(v), v))
     if "depth" in keys and "depth" not in out and through_depth:
-        if any((i.get("size") or {}).get("through") for i in instances):
+        if any((i.get("size") or {}).get("through") for i in instances) or \
+                (feature in THROUGH_UNLESS_DEPTH and "diameter" in out):
             out["depth"] = float(through_depth)
     return out
 

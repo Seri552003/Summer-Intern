@@ -287,12 +287,18 @@ def cost_components(steps, material, batch_size, dims):
             "disc_pct": disc_pct, "disc": disc}
 
 
-def sizes_read(extraction, feature) -> list:
+def sizes_read(extraction, feature, stock_diameter=None) -> list:
     """Everything read for one feature: its located instances (with their
-    callout sizes) plus the sizes written for it elsewhere (a step's Ø)."""
+    callout sizes) plus the sizes written for it elsewhere (a step's Ø).
+    A step's Ø as large as the stock is the stock's, not the step's, and is
+    left out; the stock Ø defaults to the one written (or estimated) on the drawing."""
     extraction = extraction or {}
-    return ((extraction.get("instances") or {}).get(feature) or []) + \
+    reads = ((extraction.get("instances") or {}).get(feature) or []) + \
         [{"size": sz} for sz in (extraction.get("feature_sizes") or {}).get(feature, [])]
+    if stock_diameter is None:
+        stock_diameter = ((extraction.get("dimensions") or {}).get("diameter_mm")
+                          or (extraction.get("estimated_dimensions") or {}).get("diameter_mm"))
+    return fs.below_stock(feature, reads, stock_diameter)
 
 
 def stock_prefill(extraction) -> tuple:
@@ -374,7 +380,8 @@ def feature_size_inputs(features) -> tuple:
                     st.session_state.setdefault(key, float(default))
                     sizes.setdefault(f, {})[k] = col.number_input(
                         label, min_value=0.1, max_value=5000.0, step=0.5, format="%g", key=key)
-            several = fs.distinct_sizes(f, sizes_read(extraction, f) if instances else [])
+            several = fs.distinct_sizes(f, sizes_read(extraction, f, st.session_state.get("dim_diameter"))
+                                        if instances else [])
             if len(several) > 1:
                 st.caption("Read on the drawing: " + ", ".join(several)
                            + ". The most common size is used for all.")

@@ -22,6 +22,7 @@ from test_dashboard_drawing import APP, LABELS, _fake_result, _png, ife  # noqa:
 for _wk in ("week3", "week4"):
     sys.path.insert(0, os.path.join(HERE, "..", "..", _wk))
 import nsga2  # noqa: E402
+import feature_sizes as fs  # noqa: E402
 
 
 def _with_sizes(name):
@@ -172,6 +173,47 @@ def test_keyed_shaft_step_size_and_rounded_keyway(app, monkeypatch):
     job = {j["feature"]: j for j in seen[-1]["job"]}
     assert job["Keyway"]["ops"] == ["Slot Milling"] and job["Keyway"]["dims"]["cutter"] == 10.0
     assert job["Step"]["dims"]["depth"] == 5.0                           # (40 - 30) / 2
+
+
+def test_a_step_size_as_large_as_the_stock_is_not_taken_for_the_step(app, monkeypatch):
+    # a real run: the reader filed the shaft's Ø40 under Step as well as the
+    # step's Ø30; the tie went to Ø40, a "step" with nothing to turn off
+    at, seen = app
+    res = _v5("keyed_shaft.png", "rotational", {"diameter_mm": 40.0, "length_mm": 150.0})
+    res["feature_sizes"]["Step"] = [{"diameter_mm": 30.0}, {"diameter_mm": 40.0}]
+    _extract(at, monkeypatch, res, "keyed_shaft.png")
+    assert at.number_input(key="fs_Step_diameter").value == 30.0
+    assert not any("Ø40" in c.value for c in at.caption if "Read on the drawing" in c.value)
+    next(b for b in at.button if "Generate" in b.label).click().run()
+    assert {j["feature"]: j for j in seen[-1]["job"]}["Step"]["dims"]["depth"] == 5.0
+
+
+def test_step_sizes_below_the_stock_are_kept():
+    reads = [{"size": {"diameter_mm": 30.0}}, {"size": {"diameter_mm": 40.0}}, {"size": {"length_mm": 20.0}}]
+    assert fs.below_stock("Step", reads, 40.0) == [reads[0], reads[2]]
+    assert fs.below_stock("Step", reads, None) == reads                    # stock not known: keep all
+    assert fs.below_stock("Thread", reads, 40.0) == reads                  # a thread can be the full Ø
+
+
+def test_one_bore_read_as_hole_reamed_hole_and_bore_goes_through_the_part(app, monkeypatch):
+    # a real run on the cam: "Ø20 H7 THRU" was also listed as Reamed_Hole and
+    # Bore, sized Ø20 with no depth; they took default depths (15, 30)
+    at, _ = app
+    res = _v5("cam_profile_disc.png", "rotational")
+    res["features"] = res["features"] + ["Reamed_Hole", "Bore"]
+    res["feature_sizes"].update({"Reamed_Hole": [{"diameter_mm": 20.0}], "Bore": [{"diameter_mm": 20.0}]})
+    _extract(at, monkeypatch, res, "cam_profile_disc.png")
+    n = lambda k: at.number_input(key=k).value  # noqa: E731
+    thickness = n("dim_depth")
+    assert thickness == pytest.approx(18, abs=0.5)
+    assert n("fs_Hole_depth") == n("fs_Reamed_Hole_depth") == n("fs_Bore_depth") == thickness
+
+
+def test_a_written_depth_is_kept_and_other_features_are_not_made_through():
+    assert fs.from_drawing("Bore", [{"size": {"diameter_mm": 20.0, "depth_mm": 12.0}}], 18.0) == \
+        {"diameter": 20.0, "depth": 12.0}
+    assert fs.from_drawing("Pocket", [{"size": {"length_mm": 30.0, "width_mm": 20.0}}], 18.0) == \
+        {"length": 30.0, "width": 20.0}
 
 
 def test_keyway_type_can_be_chosen_by_hand(app):
