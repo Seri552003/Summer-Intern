@@ -164,7 +164,7 @@ For the countable features it also reports, for each mode:
 
 ### Results (19 labelled drawings)
 
-Two vision models were evaluated on the same drawings: Qwen3.8-27B on Groq's free tier (prompt version 2, features only) and Claude Opus 5.5 at effort `low` (prompt version 3, features plus counts and boxes).
+Two vision models were evaluated on the same drawings: Qwen3.8-27B on Groq's free tier (prompt version 2, features only) and Claude Opus 5.5 at effort `low` (prompt version 4: features, counts, boxes and each instance's callout size).
 
 **Feature detection**
 
@@ -173,9 +173,9 @@ Two vision models were evaluated on the same drawings: Qwen3.8-27B on Groq's fre
 | Qwen3.8-27B · geometry pass | 97.0 % | 92.9 % | 94.9 % | 68.4 % |
 | Qwen3.8-27B · annotation pass | 94.4 % | 95.7 % | 95.0 % | 68.4 % |
 | Qwen3.8-27B · union (N = 2) | 94.4 % | 95.7 % | 95.0 % | 68.4 % |
-| Claude Opus 5.5 · geometry pass | 94.6 % | 100 % | 97.2 % | 79.0 % |
-| Claude Opus 5.5 · annotation pass | **98.6 %** | **100 %** | **99.3 %** | **94.7 %** |
-| Claude Opus 5.5 · union (N = 2) | 94.6 % | 100 % | 97.2 % | 79.0 % |
+| Claude Opus 5.5 · geometry pass | 95.9 % | 100 % | 97.9 % | 84.2 % |
+| Claude Opus 5.5 · annotation pass | **97.2 %** | **100 %** | **98.6 %** | **89.5 %** |
+| Claude Opus 5.5 · union (N = 2) | 95.9 % | 100 % | 97.9 % | 84.2 % |
 
 Title block: **material 100 %, tolerance 100 %** for both models (19/19 drawings).
 
@@ -184,10 +184,18 @@ Title block: **material 100 %, tolerance 100 %** for both models (19/19 drawings
 | Mode | Count accuracy | Drawings with all counts right | Box precision | Box recall | Mean IoU | IoU ≥ 0.5 |
 | --- | --- | --- | --- | --- | --- | --- |
 | Geometry pass | 100 % | 100 % | 100 % | 100 % | 0.94 | 100 % |
-| Annotation pass | 100 % | 100 % | 100 % | 100 % | 0.94 | 100 % |
-| Union (N = 2) | 100 % | 100 % | 100 % | 100 % | 0.94 | 100 % |
+| Annotation pass | 100 % | 100 % | 100 % | 100 % | 0.92 | 100 % |
+| Union (N = 2) | 100 % | 100 % | 100 % | 100 % | 0.93 | 100 % |
 
-All **45 feature instances** were counted correctly, including the 7 holes of the housing cover, the 4 counterbored holes of the pocketed housing and the pocket drawn in two views, and every box landed on its instance. The full Claude run (38 requests) used 218k input and 16k output tokens, about **$1.19**.
+All **45 feature instances** were counted correctly, including the 7 holes of the housing cover, the 4 counterbored holes of the pocketed housing and the pocket drawn in two views, and every box landed on its instance.
+
+**Sizes read from callouts** (Claude Opus 5.5, every located instance)
+
+| Mode | Ø | Depth | Length | Width | Height | THRU | All sizes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Each pass and union | 39/39 | 13/13 | 3/3 | 6/6 | 1/1 | 28/28 | **90/90 (100 %)** |
+
+Every written size was read right, so the dashboard's Feature sizes start from the drawing's own numbers. The full Claude run (38 requests) used 236k input and 18k output tokens, about **$1.30**. Asking for sizes cost about 9 % more than prompt version 3 ($1.19) and moved the annotation pass's F1 from 99.3 % to 98.6 % (one more false positive), within run-to-run variation for 19 drawings.
 
 Full reports: [`data/vlm_eval_report.md`](data/vlm_eval_report.md) (Qwen) and [`data/vlm_eval_report_anthropic.md`](data/vlm_eval_report_anthropic.md) (Claude).
 
@@ -195,7 +203,7 @@ What the numbers show:
 - **The union helps the weaker reader and hurts the stronger one.** For Qwen, the union recovered every feature the geometry pass missed (recall 92.9 % → 95.7 %). Claude missed nothing in either pass, so the union only added the geometry pass's three false positives; for Claude, the annotation pass alone is both more accurate and half the cost. The right consensus setting depends on the model, so the extractor now uses the union for Qwen and the annotation pass alone for Claude.
 - **Remaining errors:**
   - Qwen missed **Face** on 3 drawings where a faced surface is shown only by a surface-finish symbol, and reported **Fillet** on 3 drawings with rounded shapes that are not fillets (rounded keyway ends, gear teeth).
-  - Claude's four false positives are borderline readings: **Eccentric** on the cam disc, **Slot** for the keyed shaft's keyway, **Undercut** for a retaining groove and **Taper** for the V-belt groove. The labels were not changed after the run, so they are counted as errors.
+  - Claude's false positives are borderline readings: **Eccentric** on the cam disc, **Slot** for the keyed shaft's keyway, **Undercut** for a retaining groove and **Taper** for the V-belt groove. The labels were not changed after the run, so they are counted as errors.
 - **Limits:** the drawings are synthetic, drawn by `generate_test_drawings.py`, clean and of one sheet size. Real scans, hand sketches and large dense sheets are expected to be harder, especially for counting. The two tools below test those cases.
 
 ### Large Sheets (tiling)
