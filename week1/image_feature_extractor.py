@@ -94,7 +94,7 @@ CLAUDE_IMAGE_LIMITS = {"high_res": (2576, 4784), "standard": (1568, 1568)}
 
 # Bumped whenever the prompt / output schema changes, so cached results from an
 # older prompt are never reused.
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 
 # Discrete features that are counted and located (one box per physical
 # instance), like doors and fixtures on a floor plan. Same list as the ground
@@ -290,10 +290,23 @@ RULES:
      A spotface counts as a Counterbore.
    - Boxes are [x_min, y_min, x_max, y_max] in PIXELS of this image
      ({image_size}), origin at the top-left corner, x to the right, y down.
+   - For each instance give "size": the sizes WRITTEN in its callout, in mm:
+     diameter_mm (the Ø), depth_mm ("x 6 DP", "6 DEEP"), length_mm and
+     width_mm (slots, keyways, pockets), height_mm (a boss), and
+     "through": true for THRU. Examples: "4x Ø8 THRU" -> each of the 4 holes
+     {{"diameter_mm": 8, "through": true}}; "CBORE Ø14 x 8 DP" -> the
+     counterbore {{"diameter_mm": 14, "depth_mm": 8}}; "SLOT 12 WIDE x 60" ->
+     {{"width_mm": 12, "length_mm": 60}}; "POCKET 70 x 45 x 15 DP" ->
+     {{"length_mm": 70, "width_mm": 45, "depth_mm": 15}}; "KEYWAY 8 x 3.3" ->
+     {{"width_mm": 8, "depth_mm": 3.3}}; "BOSS Ø50 x 20 HIGH" ->
+     {{"diameter_mm": 50, "height_mm": 20}}; a tapped hole "M20x1.5" ->
+     {{"diameter_mm": 20}}. Leave out anything not written; never measure
+     sizes from the picture.
 9. Output ONLY a JSON object in exactly this format, nothing else:
    {{"part_type": "rotational" or "prismatic",
      "features": [{{"name": "Hole", "evidence": "4x circles in top view"}}, ...],
-     "instances": [{{"name": "Hole", "box": [x_min, y_min, x_max, y_max]}}, ...],
+     "instances": [{{"name": "Hole", "box": [x_min, y_min, x_max, y_max],
+                    "size": {{"diameter_mm": 8, "through": true}}}}, ...],
      "title_block": {{"material": "Steel" or null, "tolerance": "0.02mm" or null}},
      "dimensions": {{"diameter_mm": number or null, "length_mm": number or null,
                     "width_mm": number or null, "depth_mm": number or null}},
@@ -618,22 +631,59 @@ def _clean_box(box, width=None, height=None):
     return [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)]
 
 
-def parse_instances(items, width=None, height=None) -> dict:
-    """Model "instances" list -> {feature: [box, ...]} for COUNTED_FEATURES only.
-    Unknown names and missing / invalid boxes are dropped."""
+SIZE_KEYS = ("diameter_mm", "depth_mm", "length_mm", "width_mm", "height_mm")
+SIZE_RANGE_MM = (0.1, 5000.0)
+
+
+def clean_size(size) -> dict:
+    """Model "size" of one instance -> {key: mm, "through": True}; numbers
+    outside SIZE_RANGE_MM, text and unknown keys are dropped."""
     out = {}
-    if not isinstance(items, list):
+    if not isinstance(size, dict):
         return out
-    for item in items[:MAX_INSTANCES]:
-        if not isinstance(item, dict):
-            continue
-        name = canonical_feature(item.get("name"))
-        name = INSTANCE_ALIASES.get(name, name)
-        if name not in COUNTED_FEATURES:
-            continue
-        box = _clean_box(item.get("box", item.get("bbox")), width, height)
-        if box:
-            out.setdefault(name, []).append(box)
+    for k in SIZE_KEYS:
+        v = size.get(k)
+        if isinstance(v, str):
+            v = v.strip().lstrip("Øø⌀ ").rstrip("mm ").strip()
+            try:
+                v = float(v)
+            except ValueError:
+                continue
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and not math.isnan(v) \
+                and SIZE_RANGE_MM[0] <= v <= SIZE_RANGE_MM[1]:
+            out[k] = round(float(v), 2)
+    if size.get("through") is True or str(size.get("through", "")).lower() == "true":
+        out["through"] = True
+    return out
+
+
+def parse_instances(items, width=None, height=None, with_sizes=False):
+    """Model "instances" list -> {feature: [box, ...]} for COUNTED_FEATURES only.
+    Unknown names and missing / invalid boxes are dropped. with_sizes: also
+    {feature: [size, ...]} in the same order (size = clean_size, {} if none)."""
+    out, sizes = {}, {}
+    if isinstance(items, list):
+        for item in items[:MAX_INSTANCES]:
+            if not isinstance(item, dict):
+                continue
+            name = canonical_feature(item.get("name"))
+            name = INSTANCE_ALIASES.get(name, name)
+            if name not in COUNTED_FEATURES:
+                continue
+            box = _clean_box(item.get("box", item.get("bbox")), width, height)
+            if box:
+                out.setdefault(name, []).append(box)
+                sizes.setdefault(name, []).append(clean_size(item.get("size")))
+    return (out, sizes) if with_sizes else out
+
+
+def merge_sizes(sizes) -> dict:
+    """Several readings of one instance's size -> one: each field from the
+    first reading that has it."""
+    out = {}
+    for s in sizes:
+        for k, v in (s or {}).items():
+            out.setdefault(k, v)
     return out
 
 
@@ -802,7 +852,7 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
                 rejected.append(str(name))
 
         w, h = image_size if image_size else (None, None)
-        instances = parse_instances(parsed.get("instances"), w, h)
+        instances, instance_sizes = parse_instances(parsed.get("instances"), w, h, with_sizes=True)
         for f in instances:            # a located feature is a found feature
             if f not in valid_features:
                 valid_features.append(f)
@@ -814,6 +864,7 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
             "rejected_features": rejected,
             "evidence": evidence,
             "instances": instances,
+            "instance_sizes": instance_sizes,
             "part_type": _normalize_part_type(parsed.get("part_type")),
             "material_raw": title.get("material"),
             "tolerance_raw": title.get("tolerance"),
@@ -892,7 +943,7 @@ def same_instance(a, b) -> bool:
     return box_iou(a, b) >= 0.3 or _center_in(a, b) or _center_in(b, a)
 
 
-def merge_instances(pass_instances: list) -> dict:
+def merge_instances(pass_instances: list, pass_sizes: list = None) -> dict:
     """
     Instances from several passes -> one list per feature. A box joins the
     best-overlapping instance that no box of its own pass has joined yet;
@@ -900,10 +951,13 @@ def merge_instances(pass_instances: list) -> dict:
     box is the mean of its member boxes; "passes" = how many passes saw it.
     """
     merged = {}
+    pass_sizes = pass_sizes or [{} for _ in pass_instances]
     for feat in COUNTED_FEATURES:
         clusters = []
         for p, inst in enumerate(pass_instances):
-            for box in inst.get(feat, []):
+            sizes = (pass_sizes[p] or {}).get(feat, []) if p < len(pass_sizes) else []
+            for b_i, box in enumerate(inst.get(feat, [])):
+                size = sizes[b_i] if b_i < len(sizes) else {}
                 best, best_iou = None, -1.0
                 for c in clusters:
                     if p in c["passes"] or not same_instance(box, c["box"]):
@@ -912,14 +966,17 @@ def merge_instances(pass_instances: list) -> dict:
                     if iou > best_iou:
                         best, best_iou = c, iou
                 if best is None:
-                    clusters.append({"box": list(box), "members": [box], "passes": {p}})
+                    clusters.append({"box": list(box), "members": [box], "passes": {p}, "sizes": [size]})
                 else:
                     best["members"].append(box)
                     best["passes"].add(p)
+                    best["sizes"].append(size)
                     best["box"] = [round(sum(m[i] for m in best["members"]) / len(best["members"]), 1)
                                    for i in range(4)]
         if clusters:
-            merged[feat] = [{"box": c["box"], "passes": len(c["passes"])} for c in clusters]
+            merged[feat] = [{"box": c["box"], "passes": len(c["passes"]),
+                             **({"size": merge_sizes(c["sizes"])} if merge_sizes(c["sizes"]) else {})}
+                            for c in clusters]
     return merged
 
 
@@ -1066,7 +1123,8 @@ def _read_prepared(prepared: dict, provider: str, model: str, pass_names: list,
     for s in samples:
         s["instances"] = scale_instances(s.get("instances") or {}, sx, sy)
     per_pass = [{"pass": n, "success": s["success"], "features": s["features"],
-                 "instances": s["instances"], "counts": instance_counts(s["instances"]),
+                 "instances": s["instances"], "instance_sizes": s.get("instance_sizes") or {},
+                 "counts": instance_counts(s["instances"]),
                  "usage": s.get("usage") or {},
                  "error": s.get("error"), "error_type": s.get("error_type")}
                 for n, s in zip(pass_names, samples)]
@@ -1080,7 +1138,8 @@ def _read_prepared(prepared: dict, provider: str, model: str, pass_names: list,
     merged = merge_passes(samples, pass_names)
     merged["warnings"] = prepared["warnings"] + merged["warnings"]
     last_ok = [s for s in samples if s["success"]][-1]
-    instances = merge_instances([s["instances"] for s in samples if s["success"]])
+    instances = merge_instances([s["instances"] for s in samples if s["success"]],
+                                [s.get("instance_sizes") or {} for s in samples if s["success"]])
 
     return {
         "success": True,
@@ -1143,7 +1202,7 @@ def tile_grid(width: int, height: int, size: int = TILE_SIZE_PX, overlap: int = 
 
 def merge_tile_fragments(kept: dict, gap: float = 4.0) -> dict:
     """
-    kept = {feature: [(box, passes, tile_index), ...]} in sheet pixels. Boxes
+    kept = {feature: [(box, passes, tile_index[, size]), ...]} in sheet pixels. Boxes
     of the same feature from DIFFERENT tiles that touch or overlap are one
     feature cut by a tile edge (or seen twice near a core border): they are
     joined into their union box.
@@ -1159,17 +1218,23 @@ def merge_tile_fragments(kept: dict, gap: float = 4.0) -> dict:
             return i
         for i in range(len(items)):
             for j in range(i + 1, len(items)):
-                (a, _pa, ta), (b, _pb, tb) = items[i], items[j]
+                (a, _pa, ta), (b, _pb, tb) = items[i][:3], items[j][:3]
                 if ta != tb and (a[0] - gap <= b[2] and b[0] - gap <= a[2]
                                  and a[1] - gap <= b[3] and b[1] - gap <= a[3]):
                     parent[find(i)] = find(j)
         groups = {}
         for i, it in enumerate(items):
             groups.setdefault(find(i), []).append(it)
-        out[feat] = [{"box": [round(min(b[0] for b, _p, _t in g), 1), round(min(b[1] for b, _p, _t in g), 1),
-                              round(max(b[2] for b, _p, _t in g), 1), round(max(b[3] for b, _p, _t in g), 1)],
-                      "passes": max(p for _b, p, _t in g)}
-                     for g in groups.values()]
+        out[feat] = []
+        for g in groups.values():
+            bs = [it[0] for it in g]
+            inst = {"box": [round(min(b[0] for b in bs), 1), round(min(b[1] for b in bs), 1),
+                            round(max(b[2] for b in bs), 1), round(max(b[3] for b in bs), 1)],
+                    "passes": max(it[1] for it in g)}
+            size = merge_sizes([it[3] for it in g if len(it) > 3])
+            if size:
+                inst["size"] = size
+            out[feat].append(inst)
     return {f: v for f, v in out.items() if v}
 
 
@@ -1196,7 +1261,7 @@ def keep_tile_boxes(W: int, H: int, tiles: list, tile_instances: list) -> dict:
                 cut = ((ox > 0 and box[0] <= ox + e) or (ex < W and box[2] >= ex - e)
                        or (oy > 0 and box[1] <= oy + e) or (ey < H and box[3] >= ey - e))
                 if in_core or cut:
-                    kept.setdefault(f, []).append((box, inst.get("passes", 1), idx))
+                    kept.setdefault(f, []).append((box, inst.get("passes", 1), idx, inst.get("size") or {}))
     return kept
 
 
@@ -1233,8 +1298,17 @@ def reconcile_with_overview(tile_inst: dict, overview_inst: dict):
                 used_o.add(i)
                 used_t.add(j)
                 match[i] = j
-        out = [{"box": T[match[i]]["box"], "passes": max(o.get("passes", 1), T[match[i]].get("passes", 1))}
-               if i in match else dict(o) for i, o in enumerate(O)]
+        out = []
+        for i, o in enumerate(O):
+            if i not in match:
+                out.append(dict(o))
+                continue
+            t = T[match[i]]
+            inst = {"box": t["box"], "passes": max(o.get("passes", 1), t.get("passes", 1))}
+            size = merge_sizes([t.get("size"), o.get("size")])     # tile read at full resolution first
+            if size:
+                inst["size"] = size
+            out.append(inst)
         extra = [dict(t) for j, t in enumerate(T) if j not in used_t]
         if out:
             instances[feat] = out
@@ -1270,8 +1344,9 @@ def rebuild_tiled_result(result: dict, use_overview: bool = True) -> dict:
         readings.setdefault(name, []).append(p)
 
     def merged(name):
-        ok = [p.get("instances") or {} for p in readings.get(name, []) if p.get("success")]
-        return merge_instances(ok) if ok else None
+        ok = [p for p in readings.get(name, []) if p.get("success")]
+        return merge_instances([p.get("instances") or {} for p in ok],
+                               [p.get("instance_sizes") or {} for p in ok]) if ok else None
     overview = merged("overview") if use_overview else None
     instances, candidates = combine_tiled_instances(W, H, tiles, overview, [merged(t["name"]) for t in tiles])
     return {**result, "instances": instances, "counts": instance_counts(instances),

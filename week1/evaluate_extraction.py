@@ -137,6 +137,80 @@ def instances_for_mode(result: dict, mode: str):
     return None
 
 
+def sizes_for_mode(result: dict, mode: str):
+    """{feature: [size, ...]} in the same order as instances_for_mode's boxes."""
+    if not result or not result.get("success") or "instances" not in result:
+        return None
+    if mode == "union":
+        return {f: [i.get("size") or {} for i in insts] for f, insts in result["instances"].items()}
+    for p in result.get("per_pass", []):
+        if p["pass"] == mode:
+            return p.get("instance_sizes", {}) if p["success"] else None
+    return None
+
+
+SIZE_FIELDS = ("diameter_mm", "depth_mm", "length_mm", "width_mm", "height_mm")
+
+
+def size_matches(pred, true) -> bool:
+    return isinstance(pred, (int, float)) and abs(pred - true) <= max(0.05, 0.01 * abs(true))
+
+
+def score_sizes(pred_boxes: dict, pred_sizes: dict, label: dict) -> dict:
+    """Sizes of the instances that were located: for every size field on a
+    true instance (as its callout states it), was it read right, read wrong or
+    not read? Returns {"fields": {field: {"true", "correct", "wrong", "missing"}},
+    "errors": [(feature, instance id, field, read, true)]}."""
+    fields, errors = {}, []
+    for f, insts in (label.get("instances") or {}).items():
+        boxes = pred_boxes.get(f, [])
+        sizes = pred_sizes.get(f, [])
+        for i, j, _iou_ in match_instances(boxes, insts):
+            true = insts[j].get("size") or {}
+            got = sizes[i] if i < len(sizes) else {}
+            for k, v in true.items():
+                key = "through" if k == "through" else k
+                row = fields.setdefault(key, {"true": 0, "correct": 0, "wrong": 0, "missing": 0})
+                row["true"] += 1
+                if k == "through":
+                    ok, missing = got.get("through") is True, "through" not in got
+                else:
+                    ok, missing = size_matches(got.get(k), v), got.get(k) is None
+                if ok:
+                    row["correct"] += 1
+                elif missing:
+                    row["missing"] += 1
+                else:
+                    row["wrong"] += 1
+                    errors.append((f, insts[j]["id"], k, got.get(k), v))
+    return {"fields": fields, "errors": errors}
+
+
+def aggregate_sizes(complete: list, labels: dict, mode: str) -> dict:
+    fields, errors, drawings = {}, [], 0
+    for rec in complete:
+        boxes, sizes = instances_for_mode(rec["result"], mode), sizes_for_mode(rec["result"], mode)
+        lab = labels[rec["image"]]
+        if boxes is None or not any(i.get("size") for v in (lab.get("instances") or {}).values() for i in v):
+            continue
+        # results from a prompt that did not ask for sizes (version < 4) are not scored
+        if not any("instance_sizes" in p for p in rec["result"].get("per_pass") or []):
+            continue
+        drawings += 1
+        s = score_sizes(boxes, sizes or {}, lab)
+        for k, row in s["fields"].items():
+            tot = fields.setdefault(k, {"true": 0, "correct": 0, "wrong": 0, "missing": 0})
+            for c in tot:
+                tot[c] += row[c]
+        errors += [(rec["image"], *e) for e in s["errors"]]
+    if not drawings:
+        return {"drawings": 0}
+    true = sum(r["true"] for r in fields.values())
+    correct = sum(r["correct"] for r in fields.values())
+    return {"drawings": drawings, "fields": fields, "true": true, "correct": correct,
+            "accuracy": round(correct / true, 4) if true else None, "errors": errors}
+
+
 def _iou(a, b) -> float:
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
     iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
@@ -289,7 +363,8 @@ def aggregate(records: list, labels: dict) -> dict:
                          "exact_match_rate": round(exact / scored, 4) if scored else 0.0,
                          "drawings": scored,
                          "per_feature": dict(sorted(per_feature.items())),
-                         "instances": aggregate_instances(complete, labels, mode)}
+                         "instances": aggregate_instances(complete, labels, mode),
+                         "sizes": aggregate_sizes(complete, labels, mode)}
 
     # material / tolerance are optional in hand-made labels: score where given
     mat_ok = tol_ok = n = n_mat = n_tol = 0
@@ -361,6 +436,34 @@ def _fmt_counts(counts: dict) -> str:
     return ", ".join(f"{f} {n}" for f, n in sorted(counts.items()) if n) or "—"
 
 
+def _size_report(summary: dict) -> list:
+    """Sizes read from callouts, for the instances that were located."""
+    modes = [m for m in MODES if (summary[m].get("sizes") or {}).get("drawings")]
+    if not modes:
+        return []
+    names = [("diameter_mm", "Ø"), ("depth_mm", "Depth"), ("length_mm", "Length"),
+             ("width_mm", "Width"), ("height_mm", "Height"), ("through", "THRU")]
+    lines = ["", "### Sizes read from callouts", "",
+             "For each located instance, every size its callout states (Ø, depth, length, width, "
+             "height, THRU) is checked: right within 1 %, wrong, or not read.", "",
+             "| Mode | " + " | ".join(n for _k, n in names) + " | All sizes |",
+             "| --- |" + " --- |" * (len(names) + 1)]
+    for m in modes:
+        z = summary[m]["sizes"]
+        cells = []
+        for k, _n in names:
+            r = z["fields"].get(k)
+            cells.append(f"{r['correct']}/{r['true']}" if r else "—")
+        acc = f"{z['correct']}/{z['true']} ({z['accuracy']:.1%})" if z["true"] else "—"
+        lines.append(f"| {m} | " + " | ".join(cells) + f" | {acc} |")
+    errs = summary["union"].get("sizes", {}).get("errors") or []
+    if errs:
+        lines += ["", "Sizes read wrong (union): " + "; ".join(
+            f"{img} {f} {inst} {k.replace('_mm', '')}: read {got:g}, true {true:g}"
+            for img, f, inst, k, got, true in errs)]
+    return lines
+
+
 def _instance_report(summary: dict, records: list, labels: dict) -> list:
     if not summary["union"].get("instances", {}).get("drawings"):
         return ["## Counting and localization", "",
@@ -385,6 +488,7 @@ def _instance_report(summary: dict, records: list, labels: dict) -> list:
     for f, row in summary["union"]["instances"]["per_feature"].items():
         matched = "—" if row["matched"] is None else row["matched"]
         lines.append(f"| {f} | {row['true']} | {row['pred']} | {matched} |")
+    lines += _size_report(summary)
     lines += ["", "| Drawing (union) | True counts | Predicted counts |", "| --- | --- | --- |"]
     for rec in records:
         if not is_complete_record(rec):

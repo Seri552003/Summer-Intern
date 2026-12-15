@@ -727,11 +727,43 @@ DRAWINGS = [
 ]
 
 
+# True size of each instance, exactly as its callout states it (mm; "through"
+# for THRU). Keyed by drawing function, then feature, then instance id ("*" =
+# every instance of that feature). Sizes not written on the drawing are left out.
+TRUE_SIZES = {
+    "keyed_shaft":             {"Keyway": {"*": {"width_mm": 10, "depth_mm": 5, "length_mm": 40}}},
+    "flanged_bushing":         {"Hole": {"*": {"diameter_mm": 20, "through": True}},
+                                "Counterbore": {"*": {"diameter_mm": 30, "depth_mm": 10}}},
+    "gear_blank":              {"Hole": {"*": {"diameter_mm": 24}},
+                                "Keyway": {"*": {"width_mm": 8, "depth_mm": 3.3}}},
+    "vbelt_pulley":            {"Hole": {"*": {"diameter_mm": 25, "through": True}},
+                                "Keyway": {"*": {"width_mm": 8, "depth_mm": 3.3}}},
+    "flange_plate":            {"Hole": {"*": {"diameter_mm": 10, "through": True}},
+                                "Counterbore": {"*": {"diameter_mm": 18, "depth_mm": 6}},
+                                "Countersink": {"*": {"diameter_mm": 16}}},
+    "mounting_bracket":        {"Slot": {"*": {"width_mm": 12, "length_mm": 60, "through": True}},
+                                "Hole": {"*": {"diameter_mm": 10, "through": True}}},
+    "tapered_sleeve":          {"Hole": {"*": {"diameter_mm": 25, "through": True}}},
+    "pocketed_housing":        {"Pocket": {"*": {"length_mm": 70, "width_mm": 45, "depth_mm": 15}},
+                                "Hole": {"*": {"diameter_mm": 8, "through": True}},
+                                "Counterbore": {"*": {"diameter_mm": 14, "depth_mm": 8}}},
+    "cam_disc":                {"Hole": {"*": {"diameter_mm": 20, "through": True}},
+                                "Keyway": {"*": {"width_mm": 6, "depth_mm": 2.8}}},
+    "engraved_plate":          {"Hole": {"*": {"diameter_mm": 7, "through": True}}},
+    "internal_thread_bushing": {"Hole": {"*": {"diameter_mm": 20, "through": True}}},
+    "boss_spotface":           {"Boss": {"*": {"diameter_mm": 50, "height_mm": 20}},
+                                "Hole": {"*": {"diameter_mm": 16, "through": True}},
+                                "Counterbore": {"*": {"diameter_mm": 30, "depth_mm": 3}}},
+    "housing_cover":           {"Hole": {"*": {"diameter_mm": 8, "through": True},
+                                         "h7": {"diameter_mm": 30, "through": True}}},
+}
+
+
 def slug(name: str) -> str:
     return "".join(c if c.isalnum() else "_" for c in name.lower()).strip("_").replace("__", "_")
 
 
-def _instances_in_pixels(fig, ax, dpi, img_h) -> dict:
+def _instances_in_pixels(fig, ax, dpi, img_h, sizes=None) -> dict:
     """Convert the recorded mm boxes to pixel boxes of the saved PNG
     (origin top-left), grouped by feature and physical instance."""
     fig.canvas.draw()                      # fixes the axes position (equal aspect)
@@ -745,6 +777,10 @@ def _instances_in_pixels(fig, ax, dpi, img_h) -> dict:
         entry = next((e for e in entries if e["id"] == inst), None)
         if entry is None:
             entry = {"id": inst, "boxes": []}
+            by_feat = (sizes or {}).get(feature, {})
+            size = by_feat.get(inst, by_feat.get("*"))
+            if size:
+                entry["size"] = dict(size)
             entries.append(entry)
         entry["boxes"].append(box)
     return {f: out[f] for f in COUNTED_FEATURES if f in out}
@@ -763,7 +799,7 @@ def generate_all(output_dir: str = OUTPUT_DIR, dpi: int = 150) -> dict:
         fig.savefig(path, dpi=dpi, facecolor="white")
         with Image.open(path) as im:
             img_w, img_h = im.size
-        instances = _instances_in_pixels(fig, ax, dpi, img_h)
+        instances = _instances_in_pixels(fig, ax, dpi, img_h, TRUE_SIZES.get(draw.__name__))
         plt.close(fig)
         labels[fname] = {
             "archetype": name,

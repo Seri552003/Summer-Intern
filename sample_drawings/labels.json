@@ -56,7 +56,12 @@
               1314.9,
               492.4
             ]
-          ]
+          ],
+          "size": {
+            "width_mm": 10,
+            "depth_mm": 5,
+            "length_mm": 40
+          }
         }
       ]
     },
@@ -107,7 +112,11 @@
               1292.1,
               603.2
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 20,
+            "through": true
+          }
         }
       ],
       "Counterbore": [
@@ -126,7 +135,11 @@
               1314.9,
               626.0
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 30,
+            "depth_mm": 10
+          }
         }
       ]
     },
@@ -201,7 +214,10 @@
               1310.3,
               612.3
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 24
+          }
         }
       ],
       "Keyway": [
@@ -214,7 +230,11 @@
               628.0,
               506.3
             ]
-          ]
+          ],
+          "size": {
+            "width_mm": 8,
+            "depth_mm": 3.3
+          }
         }
       ]
     },
@@ -266,7 +286,11 @@
               1280.7,
               614.6
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 25,
+            "through": true
+          }
         }
       ],
       "Keyway": [
@@ -279,7 +303,11 @@
               1242.1,
               503.9
             ]
-          ]
+          ],
+          "size": {
+            "width_mm": 8,
+            "depth_mm": 3.3
+          }
         }
       ]
     },
@@ -317,7 +345,11 @@
               518.9,
               671.4
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 10,
+            "through": true
+          }
         },
         {
           "id": "h2",
@@ -328,7 +360,11 @@
               928.2,
               671.4
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 10,
+            "through": true
+          }
         },
         {
           "id": "h3",
@@ -339,7 +375,11 @@
               518.9,
               398.5
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 10,
+            "through": true
+          }
         },
         {
           "id": "h4",
@@ -350,7 +390,11 @@
               928.2,
               398.5
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 10,
+            "through": true
+          }
         }
       ],
       "Counterbore": [
@@ -363,7 +407,11 @@
               537.1,
               689.6
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 18,
+            "depth_mm": 6
+          }
         },
         {
           "id": "cb2",
@@ -374,7 +422,11 @@
               946.4,
               689.6
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 18,
+            "depth_mm": 6
+          }
         }
       ],
       "Countersink": [
@@ -387,7 +439,10 @@
               532.5,
               412.2
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 16
+          }
         },
         {
           "id": "cs2",
@@ -398,7 +453,10 @@
               941.9,
               412.2
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 16
+          }
         }
       ]
     },
@@ -434,7 +492,11 @@
               541.6,
               639.6
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 10,
+            "through": true
+          }
         },
         {
           "id": "h2",
@@ -445,7 +507,11 @@
               996.5,
               639.6
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 10,
+            "through": true
+          }
         }
       ],
       "Slot": [
@@ -458,7 +524,12 @@
               814.5,
               466.8
             ]
-          ]
+          ],
+          "size": {
+            "width_mm": 12,
+            "length_mm": 60,
+            "through": true
+          }
         }
       ]
     },
@@ -506,7 +577,11 @@
               1326.2,
               614.6
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 25,
+            "through": true
+          }
         }
       ]
     },
@@ -568,7 +643,11 @@
               491.6,
               666.9
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         },
         {
           "id": "h2",
@@ -579,7 +658,11 @@
               991.9,
               666.9
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         },
         {
           "id": "h3",
@@ -590,7 +673,11 @@
               491.6,
               371.2
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         },
         {
           "id": "h4",
@@ -601,7 +688,11 @@
               991.9,
               371.2
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         }
       ],
       "Counterbore": [
@@ -614,7 +705,11 @@
               505.2,
               680.5
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 14,
+            "depth_mm": 8
+          }
         },
         {
           "id": "cb2",
@@ -625,7 +720,11 @@
               1005.6,
               680.5
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 14,
+            "depth_mm": 8
+          }
         },
         {
           "id": "cb3",
@@ -636,7 +735,11 @@
               505.2,
               384.9
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 14,
+            "depth_mm": 8
+          }
         },
         {
           "id": "cb4",
@@ -647,7 +750,11 @@
               1005.6,
               384.9
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 14,
+            "depth_mm": 8
+          }
         }
       ],
       "Pocket": [
@@ -666,7 +773,12 @@
               882.7,
               885.2
             ]
-          ]
+          ],
+          "size": {
+            "length_mm": 70,
+            "width_mm": 45,
+            "depth_mm": 15
+          }
         }
       ]
     },
@@ -738,7 +850,11 @@
               1328.5,
               603.2
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 20,
+            "through": true
+          }
         }
       ],
       "Keyway": [
@@ -751,7 +867,11 @@
               646.2,
               514.3
             ]
-          ]
+          ],
+          "size": {
+            "width_mm": 6,
+            "depth_mm": 2.8
+          }
         }
       ]
     },
@@ -786,7 +906,11 @@
               475.7,
               678.3
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 7,
+            "through": true
+          }
         },
         {
           "id": "h2",
@@ -797,7 +921,11 @@
               1048.8,
               678.3
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 7,
+            "through": true
+          }
         },
         {
           "id": "h3",
@@ -808,7 +936,11 @@
               475.7,
               400.8
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 7,
+            "through": true
+          }
         },
         {
           "id": "h4",
@@ -819,7 +951,11 @@
               1048.8,
               400.8
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 7,
+            "through": true
+          }
         }
       ]
     },
@@ -913,7 +1049,11 @@
               1314.9,
               603.2
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 20,
+            "through": true
+          }
         }
       ]
     },
@@ -962,7 +1102,11 @@
               759.9,
               921.6
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 16,
+            "through": true
+          }
         }
       ],
       "Counterbore": [
@@ -975,7 +1119,11 @@
               791.8,
               557.7
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 30,
+            "depth_mm": 3
+          }
         }
       ],
       "Boss": [
@@ -994,7 +1142,11 @@
               837.3,
               853.4
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 50,
+            "height_mm": 20
+          }
         }
       ]
     },
@@ -1037,7 +1189,11 @@
               1410.4,
               575.9
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         },
         {
           "id": "h2",
@@ -1048,7 +1204,11 @@
               1314.9,
               410.5
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         },
         {
           "id": "h3",
@@ -1059,7 +1219,11 @@
               1123.8,
               410.5
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         },
         {
           "id": "h4",
@@ -1070,7 +1234,11 @@
               1028.3,
               575.9
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         },
         {
           "id": "h5",
@@ -1081,7 +1249,11 @@
               1123.8,
               741.4
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         },
         {
           "id": "h6",
@@ -1092,7 +1264,11 @@
               1314.9,
               741.4
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 8,
+            "through": true
+          }
         },
         {
           "id": "h7",
@@ -1109,7 +1285,11 @@
               609.8,
               626.0
             ]
-          ]
+          ],
+          "size": {
+            "diameter_mm": 30,
+            "through": true
+          }
         }
       ]
     },
