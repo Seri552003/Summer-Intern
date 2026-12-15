@@ -520,13 +520,18 @@ def splined_shaft(ax):
     view_label(ax, 245, 95, "VIEW A")
 
 
-def cam_disc(ax):
-    cx, cy = 90, 120
+def cam_points(cx=90, cy=120):
     pts = []
     for i in range(120):
         a = 2 * math.pi * i / 120
         r = 35 + 15 * max(0, math.cos(a)) ** 2 + 4 * math.sin(3 * a)
         pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return pts
+
+
+def cam_disc(ax):
+    cx, cy = 90, 120
+    pts = cam_points(cx, cy)
     ax.add_patch(patches.Polygon(pts, closed=True, fill=False, lw=LW))
     circle(ax, cx, cy, 10)
     hub_keyway(ax, cx, cy, 10, 6, 2.8)
@@ -731,13 +736,14 @@ DRAWINGS = [
 # for THRU). Keyed by drawing function, then feature, then instance id ("*" =
 # every instance of that feature). Sizes not written on the drawing are left out.
 TRUE_SIZES = {
-    "keyed_shaft":             {"Keyway": {"*": {"width_mm": 10, "depth_mm": 5, "length_mm": 40}}},
+    "keyed_shaft":             {"Keyway": {"*": {"width_mm": 10, "depth_mm": 5, "length_mm": 40,
+                                                     "form": "rounded"}}},
     "flanged_bushing":         {"Hole": {"*": {"diameter_mm": 20, "through": True}},
                                 "Counterbore": {"*": {"diameter_mm": 30, "depth_mm": 10}}},
     "gear_blank":              {"Hole": {"*": {"diameter_mm": 24}},
-                                "Keyway": {"*": {"width_mm": 8, "depth_mm": 3.3}}},
+                                "Keyway": {"*": {"width_mm": 8, "depth_mm": 3.3, "form": "internal"}}},
     "vbelt_pulley":            {"Hole": {"*": {"diameter_mm": 25, "through": True}},
-                                "Keyway": {"*": {"width_mm": 8, "depth_mm": 3.3}}},
+                                "Keyway": {"*": {"width_mm": 8, "depth_mm": 3.3, "form": "internal"}}},
     "flange_plate":            {"Hole": {"*": {"diameter_mm": 10, "through": True}},
                                 "Counterbore": {"*": {"diameter_mm": 18, "depth_mm": 6}},
                                 "Countersink": {"*": {"diameter_mm": 16}}},
@@ -748,7 +754,7 @@ TRUE_SIZES = {
                                 "Hole": {"*": {"diameter_mm": 8, "through": True}},
                                 "Counterbore": {"*": {"diameter_mm": 14, "depth_mm": 8}}},
     "cam_disc":                {"Hole": {"*": {"diameter_mm": 20, "through": True}},
-                                "Keyway": {"*": {"width_mm": 6, "depth_mm": 2.8}}},
+                                "Keyway": {"*": {"width_mm": 6, "depth_mm": 2.8, "form": "internal"}}},
     "engraved_plate":          {"Hole": {"*": {"diameter_mm": 7, "through": True}}},
     "internal_thread_bushing": {"Hole": {"*": {"diameter_mm": 20, "through": True}}},
     "boss_spotface":           {"Boss": {"*": {"diameter_mm": 50, "height_mm": 20}},
@@ -756,6 +762,61 @@ TRUE_SIZES = {
                                 "Counterbore": {"*": {"diameter_mm": 30, "depth_mm": 3}}},
     "housing_cover":           {"Hole": {"*": {"diameter_mm": 8, "through": True},
                                          "h7": {"diameter_mm": 30, "through": True}}},
+}
+
+
+# Written sizes of the features that are not boxed (steps, threads, grooves
+# ...), as the callouts state them. "names": the feature names that count
+# (a relief groove may be read as Groove or Undercut).
+TRUE_FEATURE_SIZES = {
+    "hex_bolt":                [{"names": ["Thread"], "size": {"diameter_mm": 16}}],
+    "keyed_shaft":             [{"names": ["Step"], "size": {"diameter_mm": 30}}],
+    "threaded_shaft_relief":   [{"names": ["Thread"], "size": {"diameter_mm": 20}},
+                                {"names": ["Undercut", "Groove"], "size": {"diameter_mm": 18}}],
+    "tapered_sleeve":          [{"names": ["Taper"], "size": {"diameter_mm": 60}}],
+    "knurled_handle":          [{"names": ["Knurl"], "size": {"diameter_mm": 32, "length_mm": 55}},
+                                {"names": ["Step"], "size": {"diameter_mm": 20}}],
+    "stepped_shaft_groove":    [{"names": ["Step"], "size": {"diameter_mm": 30}},
+                                {"names": ["Groove", "Undercut"], "size": {"diameter_mm": 36}}],
+    "internal_thread_bushing": [{"names": ["Thread", "Internal_Thread"], "size": {"diameter_mm": 20}}],
+    "housing_cover":           [{"names": ["Groove", "Face_Groove"], "size": {"depth_mm": 4}}],
+}
+
+# Outline of each view of the part (sheet mm: x0, y0, x1, y1) and the part's
+# true outer size (largest, middle, smallest extent in mm). The drawings are
+# 1:1, so these are exact; they score the outer-size estimate made from scale.
+_CAM = cam_points()
+_CAM_BOX = (min(p[0] for p in _CAM), min(p[1] for p in _CAM), max(p[0] for p in _CAM), max(p[1] for p in _CAM))
+TRUE_VIEWS = {
+    "hex_bolt":                [(40, 106, 144, 134), (203, 120 - 24 / math.sqrt(3), 227, 120 + 24 / math.sqrt(3))],
+    "keyed_shaft":             [(25, 100, 175, 140), (215, 100, 255, 140)],
+    "flanged_bushing":         [(40, 85, 110, 155), (190, 85, 260, 155)],
+    "threaded_shaft_relief":   [(30, 102, 144, 138), (217, 102, 253, 138)],
+    "gear_blank":              [(35, 70, 135, 170), (215, 70, 239, 170)],
+    "vbelt_pulley":            [(50, 70, 90, 170), (170, 70, 270, 170)],
+    "flange_plate":            [(40, 80, 170, 180), (40, 42, 170, 54)],
+    "mounting_bracket":        [(40, 85, 190, 175), (40, 40, 190, 50)],
+    "tapered_sleeve":          [(40, 90, 150, 150), (200, 90, 260, 150)],
+    "knurled_handle":          [(35, 104, 155, 136), (214, 104, 246, 136)],
+    "pocketed_housing":        [(40, 85, 180, 180), (40, 38, 180, 63)],
+    "splined_shaft":           [(25, 100, 195, 140), (230, 105, 260, 135)],
+    "cam_disc":                [_CAM_BOX, (225, 68, 243, 172)],
+    "engraved_plate":          [(40, 85, 190, 170), (40, 42, 190, 48)],
+    "dowel_pin":               [(60, 112, 160, 128), (222, 112, 238, 128)],
+    "stepped_shaft_groove":    [(25, 99, 205, 141), (234, 99, 276, 141)],
+    "internal_thread_bushing": [(50, 95, 130, 145), (205, 95, 255, 145)],
+    "boss_spotface":           [(40, 90, 180, 180), (40, 40, 180, 75)],
+    "housing_cover":           [(60, 65, 85, 175), (160, 65, 270, 175)],
+}
+_cam_l, _cam_w = sorted((_CAM_BOX[2] - _CAM_BOX[0], _CAM_BOX[3] - _CAM_BOX[1]), reverse=True)
+TRUE_ENVELOPE = {
+    "hex_bolt": (104, 28, 28), "keyed_shaft": (150, 40, 40), "flanged_bushing": (70, 70, 70),
+    "threaded_shaft_relief": (114, 36, 36), "gear_blank": (100, 100, 24), "vbelt_pulley": (100, 100, 40),
+    "flange_plate": (130, 100, 12), "mounting_bracket": (150, 90, 10), "tapered_sleeve": (110, 60, 60),
+    "knurled_handle": (120, 32, 32), "pocketed_housing": (140, 95, 25), "splined_shaft": (170, 40, 40),
+    "cam_disc": (round(_cam_l, 1), round(_cam_w, 1), 18), "engraved_plate": (150, 85, 6),
+    "dowel_pin": (100, 16, 16), "stepped_shaft_groove": (180, 42, 42),
+    "internal_thread_bushing": (80, 50, 50), "boss_spotface": (140, 90, 35), "housing_cover": (110, 110, 25),
 }
 
 
@@ -786,6 +847,21 @@ def _instances_in_pixels(fig, ax, dpi, img_h, sizes=None) -> dict:
     return {f: out[f] for f in COUNTED_FEATURES if f in out}
 
 
+def _boxes_in_pixels(fig, ax, dpi, img_h, boxes_mm) -> list:
+    scale = dpi / fig.dpi
+    out = []
+    for x0, y0, x1, y1 in boxes_mm:
+        (dx0, dy0), (dx1, dy1) = ax.transData.transform([(x0, y0), (x1, y1)])
+        out.append([round(dx0 * scale, 1), round(img_h - dy1 * scale, 1),
+                    round(dx1 * scale, 1), round(img_h - dy0 * scale, 1)])
+    return out
+
+
+def _mm_per_px(fig, ax, dpi) -> float:
+    (x0, _), (x1, _) = ax.transData.transform([(0, 0), (100, 0)])
+    return round(100 / ((x1 - x0) * dpi / fig.dpi), 5)
+
+
 def generate_all(output_dir: str = OUTPUT_DIR, dpi: int = 150) -> dict:
     os.makedirs(output_dir, exist_ok=True)
     labels = {}
@@ -800,6 +876,8 @@ def generate_all(output_dir: str = OUTPUT_DIR, dpi: int = 150) -> dict:
         with Image.open(path) as im:
             img_w, img_h = im.size
         instances = _instances_in_pixels(fig, ax, dpi, img_h, TRUE_SIZES.get(draw.__name__))
+        views = _boxes_in_pixels(fig, ax, dpi, img_h, TRUE_VIEWS[draw.__name__])
+        mm_per_px = _mm_per_px(fig, ax, dpi)
         plt.close(fig)
         labels[fname] = {
             "archetype": name,
@@ -810,6 +888,10 @@ def generate_all(output_dir: str = OUTPUT_DIR, dpi: int = 150) -> dict:
             "tolerance": tolerance,
             "counts": {f: len(v) for f, v in instances.items()},
             "instances": instances,
+            "feature_sizes": TRUE_FEATURE_SIZES.get(draw.__name__, []),
+            "views": views,
+            "envelope": list(TRUE_ENVELOPE[draw.__name__]),
+            "mm_per_px": mm_per_px,
             "image_size": [img_w, img_h],
         }
     with open(os.path.join(output_dir, "labels.json"), "w") as f:

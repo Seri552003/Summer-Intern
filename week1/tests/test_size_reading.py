@@ -95,7 +95,9 @@ def test_true_sizes_match_their_callouts():
     assert size("pocketed_housing.png", "Pocket", "p1") == {"length_mm": 70, "width_mm": 45, "depth_mm": 15}
     assert size("sealed_housing_cover.png", "Hole", "h7") == {"diameter_mm": 30, "through": True}
     assert size("sealed_housing_cover.png", "Hole", "h1") == {"diameter_mm": 8, "through": True}
-    assert size("keyed_shaft.png", "Keyway", "k1") == {"width_mm": 10, "depth_mm": 5, "length_mm": 40}
+    assert size("keyed_shaft.png", "Keyway", "k1") == {"width_mm": 10, "depth_mm": 5, "length_mm": 40,
+                                                        "form": "rounded"}
+    assert size("cam_profile_disc.png", "Keyway", "k1")["form"] == "internal"
 
 
 def test_generator_size_table_names_real_drawings_and_instances():

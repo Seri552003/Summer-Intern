@@ -156,7 +156,12 @@ def size_matches(pred, true) -> bool:
     return isinstance(pred, (int, float)) and abs(pred - true) <= max(0.05, 0.01 * abs(true))
 
 
-def score_sizes(pred_boxes: dict, pred_sizes: dict, label: dict) -> dict:
+def _reads_v5(result: dict) -> bool:
+    """Prompt version 5 onwards: keyway forms, other features' sizes, views."""
+    return any("feature_sizes" in p for p in (result or {}).get("per_pass") or [])
+
+
+def score_sizes(pred_boxes: dict, pred_sizes: dict, label: dict, with_forms: bool = True) -> dict:
     """Sizes of the instances that were located: for every size field on a
     true instance (as its callout states it), was it read right, read wrong or
     not read? Returns {"fields": {field: {"true", "correct", "wrong", "missing"}},
@@ -169,11 +174,15 @@ def score_sizes(pred_boxes: dict, pred_sizes: dict, label: dict) -> dict:
             true = insts[j].get("size") or {}
             got = sizes[i] if i < len(sizes) else {}
             for k, v in true.items():
+                if k == "form" and not with_forms:
+                    continue
                 key = "through" if k == "through" else k
                 row = fields.setdefault(key, {"true": 0, "correct": 0, "wrong": 0, "missing": 0})
                 row["true"] += 1
                 if k == "through":
                     ok, missing = got.get("through") is True, "through" not in got
+                elif k == "form":
+                    ok, missing = got.get("form") == v, not got.get("form")
                 else:
                     ok, missing = size_matches(got.get(k), v), got.get(k) is None
                 if ok:
@@ -197,7 +206,63 @@ def aggregate_sizes(complete: list, labels: dict, mode: str) -> dict:
         if not any("instance_sizes" in p for p in rec["result"].get("per_pass") or []):
             continue
         drawings += 1
-        s = score_sizes(boxes, sizes or {}, lab)
+        s = score_sizes(boxes, sizes or {}, lab, with_forms=_reads_v5(rec["result"]))
+        for k, row in s["fields"].items():
+            tot = fields.setdefault(k, {"true": 0, "correct": 0, "wrong": 0, "missing": 0})
+            for c in tot:
+                tot[c] += row[c]
+        errors += [(rec["image"], *e) for e in s["errors"]]
+    if not drawings:
+        return {"drawings": 0}
+    sized = {k: r for k, r in fields.items() if k != "form"}     # the form is reported apart
+    true = sum(r["true"] for r in sized.values())
+    correct = sum(r["correct"] for r in sized.values())
+    return {"drawings": drawings, "fields": fields, "true": true, "correct": correct,
+            "accuracy": round(correct / true, 4) if true else None, "errors": errors}
+
+
+def feature_sizes_for_mode(result: dict, mode: str):
+    """{feature: [size, ...]} read for the features that are not boxed."""
+    if not result or not result.get("success") or not _reads_v5(result):
+        return None
+    if mode == "union":
+        return result.get("feature_sizes") or {}
+    for p in result.get("per_pass", []):
+        if p["pass"] == mode:
+            return (p.get("feature_sizes") or {}) if p["success"] else None
+    return None
+
+
+def score_feature_sizes(pred: dict, truth: list) -> dict:
+    """Written sizes of steps, threads, grooves ...: for each true entry, the
+    best-matching size read under any of its names, field by field."""
+    fields, errors = {}, []
+    for t in truth:
+        cands = [sz for n in t["names"] for sz in (pred.get(n) or [])]
+        best = max(cands, key=lambda sz: sum(size_matches(sz.get(k), v) for k, v in t["size"].items()),
+                   default={})
+        for k, v in t["size"].items():
+            row = fields.setdefault(k, {"true": 0, "correct": 0, "wrong": 0, "missing": 0})
+            row["true"] += 1
+            if size_matches(best.get(k), v):
+                row["correct"] += 1
+            elif best.get(k) is None:
+                row["missing"] += 1
+            else:
+                row["wrong"] += 1
+                errors.append(("/".join(t["names"]), k, best.get(k), v))
+    return {"fields": fields, "errors": errors}
+
+
+def aggregate_feature_sizes(complete: list, labels: dict, mode: str) -> dict:
+    fields, errors, drawings = {}, [], 0
+    for rec in complete:
+        truth = labels[rec["image"]].get("feature_sizes") or []
+        pred = feature_sizes_for_mode(rec["result"], mode)
+        if pred is None or not truth:
+            continue
+        drawings += 1
+        s = score_feature_sizes(pred, truth)
         for k, row in s["fields"].items():
             tot = fields.setdefault(k, {"true": 0, "correct": 0, "wrong": 0, "missing": 0})
             for c in tot:
@@ -209,6 +274,42 @@ def aggregate_sizes(complete: list, labels: dict, mode: str) -> dict:
     correct = sum(r["correct"] for r in fields.values())
     return {"drawings": drawings, "fields": fields, "true": true, "correct": correct,
             "accuracy": round(correct / true, 4) if true else None, "errors": errors}
+
+
+def score_envelope(estimate: dict, label: dict) -> dict:
+    """Outer size estimated from scale vs the true size: relative error of the
+    largest, middle and smallest extent, and of the drawing scale."""
+    true = sorted(label["envelope"], reverse=True)
+    est = sorted([e for e in (estimate or {}).get("extents") or [] if e], reverse=True)
+    errs = [abs(e - t) / t for e, t in zip(est, true)] if len(est) == 3 else []
+    k = (estimate or {}).get("scale_mm_per_px")
+    return {"errors": errs, "scale_error": abs(k - label["mm_per_px"]) / label["mm_per_px"]
+            if k and label.get("mm_per_px") else None, "estimate": est, "true": true}
+
+
+def aggregate_envelope(complete: list, labels: dict) -> dict:
+    rows, errs, scale_errs = [], [], []
+    for rec in complete:
+        lab, res = labels[rec["image"]], rec["result"]
+        if not lab.get("envelope") or not _reads_v5(res):
+            continue
+        s = score_envelope(res.get("estimated_dimensions"), lab)
+        errs += s["errors"]
+        if s["scale_error"] is not None:
+            scale_errs.append(s["scale_error"])
+        rows.append({"image": rec["image"], "estimate": s["estimate"], "true": s["true"],
+                     "shape": (res.get("estimated_dimensions") or {}).get("shape"),
+                     "worst": max(s["errors"]) if s["errors"] else None,
+                     "written": {k: v for k, v in (res.get("dimensions") or {}).items() if v}})
+    if not rows:
+        return {"drawings": 0}
+    n_est = sum(1 for r in rows if r["estimate"])
+    return {"drawings": len(rows), "estimated": n_est,
+            "mean_error": round(sum(errs) / len(errs), 4) if errs else None,
+            "within_5": round(sum(e <= 0.05 for e in errs) / len(errs), 4) if errs else None,
+            "within_10": round(sum(e <= 0.10 for e in errs) / len(errs), 4) if errs else None,
+            "scale_error": round(sum(scale_errs) / len(scale_errs), 4) if scale_errs else None,
+            "rows": rows}
 
 
 def _iou(a, b) -> float:
@@ -364,7 +465,9 @@ def aggregate(records: list, labels: dict) -> dict:
                          "drawings": scored,
                          "per_feature": dict(sorted(per_feature.items())),
                          "instances": aggregate_instances(complete, labels, mode),
-                         "sizes": aggregate_sizes(complete, labels, mode)}
+                         "sizes": aggregate_sizes(complete, labels, mode),
+                         "feature_sizes": aggregate_feature_sizes(complete, labels, mode)}
+    summary["envelope"] = aggregate_envelope(complete, labels)
 
     # material / tolerance are optional in hand-made labels: score where given
     mat_ok = tol_ok = n = n_mat = n_tol = 0
@@ -456,11 +559,69 @@ def _size_report(summary: dict) -> list:
             cells.append(f"{r['correct']}/{r['true']}" if r else "—")
         acc = f"{z['correct']}/{z['true']} ({z['accuracy']:.1%})" if z["true"] else "—"
         lines.append(f"| {m} | " + " | ".join(cells) + f" | {acc} |")
-    errs = summary["union"].get("sizes", {}).get("errors") or []
+    errs = [e for e in summary["union"].get("sizes", {}).get("errors") or [] if e[3] != "form"]
     if errs:
         lines += ["", "Sizes read wrong (union): " + "; ".join(
             f"{img} {f} {inst} {k.replace('_mm', '')}: read {got:g}, true {true:g}"
             for img, f, inst, k, got, true in errs)]
+    form_modes = [m for m in modes if summary[m]["sizes"]["fields"].get("form")]
+    if form_modes:
+        lines += ["", "**Keyway form** (closed with rounded ends / runs out / Woodruff / in a bore), "
+                  "which decides how the keyway is machined:", "",
+                  "| Mode | Right | Wrong | Not read |", "| --- | --- | --- | --- |"]
+        for m in form_modes:
+            r = summary[m]["sizes"]["fields"]["form"]
+            lines.append(f"| {m} | {r['correct']}/{r['true']} | {r['wrong']} | {r['missing']} |")
+        wrong = [e for e in summary["union"]["sizes"].get("errors") or [] if e[3] == "form"]
+        if wrong:
+            lines += ["", "Forms read wrong (union): " + "; ".join(
+                f"{img} {f}: read {got}, true {true}" for img, f, _i, _k, got, true in wrong)]
+    lines += _feature_size_report(summary)
+    lines += _envelope_report(summary)
+    return lines
+
+
+def _feature_size_report(summary: dict) -> list:
+    modes = [m for m in MODES if (summary[m].get("feature_sizes") or {}).get("drawings")]
+    if not modes:
+        return []
+    names = [("diameter_mm", "Ø"), ("depth_mm", "Depth"), ("length_mm", "Length")]
+    lines = ["", "### Sizes of the other features", "",
+             "Written sizes of features that are not boxed (a shaft end \"Ø30 h6\" as a Step, "
+             "\"M20x1.5\" as a Thread, a groove's Ø or depth, a knurl's Ø and length).", "",
+             "| Mode | " + " | ".join(n for _k, n in names) + " | All |",
+             "| --- |" + " --- |" * (len(names) + 1)]
+    for m in modes:
+        z = summary[m]["feature_sizes"]
+        cells = [f"{z['fields'][k]['correct']}/{z['fields'][k]['true']}" if k in z["fields"] else "—"
+                 for k, _n in names]
+        lines.append(f"| {m} | " + " | ".join(cells)
+                     + f" | {z['correct']}/{z['true']} ({z['accuracy']:.1%}) |")
+    errs = summary["union"].get("feature_sizes", {}).get("errors") or []
+    if errs:
+        lines += ["", "Read wrong (union): " + "; ".join(
+            f"{img} {f} {k.replace('_mm', '')}: read {got:g}, true {true:g}" for img, f, k, got, true in errs)]
+    return lines
+
+
+def _envelope_report(summary: dict) -> list:
+    z = summary.get("envelope") or {}
+    if not z.get("drawings"):
+        return []
+    lines = ["", "### Outer size estimated from scale", "",
+             "The part's outline in each view, converted to mm with the scale given by features whose "
+             "size is written (a Ø20 bore's circle, a 40 mm keyway, an overall length). Errors are "
+             "for the largest, middle and smallest extent of the part.", "",
+             f"Estimated for {z['estimated']} of {z['drawings']} drawings · mean error "
+             + (f"{z['mean_error']:.1%}" if z["mean_error"] is not None else "—")
+             + " · within 5 %: " + (f"{z['within_5']:.0%}" if z["within_5"] is not None else "—")
+             + " · within 10 %: " + (f"{z['within_10']:.0%}" if z["within_10"] is not None else "—")
+             + " · scale error " + (f"{z['scale_error']:.1%}" if z["scale_error"] is not None else "—"), "",
+             "| Drawing | True (mm) | Estimated (mm) | Shape | Worst error |", "| --- | --- | --- | --- | --- |"]
+    fmt = lambda e: " × ".join(f"{v:g}" for v in e) if e else "—"  # noqa: E731
+    for r in z["rows"]:
+        lines.append(f"| {r['image']} | {fmt(r['true'])} | {fmt(r['estimate'])} | {r['shape'] or '—'} | "
+                     + (f"{r['worst']:.1%}" if r["worst"] is not None else "—") + " |")
     return lines
 
 

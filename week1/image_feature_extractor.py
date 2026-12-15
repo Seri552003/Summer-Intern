@@ -94,7 +94,7 @@ CLAUDE_IMAGE_LIMITS = {"high_res": (2576, 4784), "standard": (1568, 1568)}
 
 # Bumped whenever the prompt / output schema changes, so cached results from an
 # older prompt are never reused.
-PROMPT_VERSION = 4
+PROMPT_VERSION = 5
 
 # Discrete features that are counted and located (one box per physical
 # instance), like doors and fixtures on a floor plan. Same list as the ground
@@ -307,11 +307,30 @@ RULES:
      {{"diameter_mm": 50, "height_mm": 20}}; a tapped hole "M20x1.5" ->
      {{"diameter_mm": 20}}. Leave out anything not written; never measure
      sizes from the picture.
-9. Output ONLY a JSON object in exactly this format, nothing else:
+   - For each Keyway also give "form" in its size, from how it is drawn:
+     "rounded" (closed keyway with round ends, on a shaft between its ends),
+     "open" (runs out at the end of the shaft), "woodruff" (half-moon
+     keyway or a Woodruff key number) or "internal" (cut into a bore or hub:
+     gears, pulleys, cams, couplings).
+9. SIZES OF THE OTHER FEATURES: in "feature_sizes" give the sizes WRITTEN for
+   features not boxed in rule 8, one entry per different size, with the same
+   keys: e.g. a shaft end "Ø30 h6" -> {{"name": "Step", "size":
+   {{"diameter_mm": 30}}}}; "M20x1.5" on a shaft -> Thread {{"diameter_mm":
+   20}}; "KNURL P1.0 x 55" on Ø32 -> Knurl {{"diameter_mm": 32,
+   "length_mm": 55}}; "GROOVE 3 WIDE x Ø36" -> Groove {{"diameter_mm": 36}};
+   "O-RING GROOVE 6 WIDE x 4 DP" -> Groove {{"depth_mm": 4}}; "TAPER (Ø60 ->
+   Ø44)" -> Taper {{"diameter_mm": 60}}. Leave out features with no written
+   size; never measure sizes from the picture.
+10. VIEWS: in "views" give, for every view of the part (front, side, top,
+   end, section ...), a box tightly around the part's own outline in that
+   view: not its dimension lines, centre lines, notes or the title block.
+11. Output ONLY a JSON object in exactly this format, nothing else:
    {{"part_type": "rotational" or "prismatic",
      "features": [{{"name": "Hole", "evidence": "4x circles in top view"}}, ...],
      "instances": [{{"name": "Hole", "box": [x_min, y_min, x_max, y_max],
                     "size": {{"diameter_mm": 8, "through": true}}}}, ...],
+     "feature_sizes": [{{"name": "Step", "size": {{"diameter_mm": 30}}}}, ...],
+     "views": [{{"name": "front view", "box": [x_min, y_min, x_max, y_max]}}, ...],
      "title_block": {{"material": "Steel" or null, "tolerance": "0.02mm" or null}},
      "dimensions": {{"diameter_mm": number or null, "length_mm": number or null,
                     "width_mm": number or null, "depth_mm": number or null}},
@@ -659,6 +678,131 @@ def clean_size(size) -> dict:
             out[k] = round(float(v), 2)
     if size.get("through") is True or str(size.get("through", "")).lower() == "true":
         out["through"] = True
+    form = str(size.get("form") or "").strip().lower()
+    if form in INSTANCE_FORMS:
+        out["form"] = form
+    return out
+
+
+# Forms an instance can be read with (feature_vocab.FEATURE_FORMS keys)
+INSTANCE_FORMS = ("rounded", "open", "woodruff", "internal")
+
+
+def parse_feature_sizes(items) -> dict:
+    """Model "feature_sizes" -> {feature: [size, ...]} for vocabulary
+    features that are not boxed (sizes of steps, threads, grooves ...).
+    Identical sizes of one feature are kept once."""
+    out = {}
+    if isinstance(items, list):
+        for item in items[:MAX_INSTANCES]:
+            if not isinstance(item, dict):
+                continue
+            name = canonical_feature(item.get("name"))
+            if not name or name in COUNTED_FEATURES:
+                continue
+            size = clean_size(item.get("size"))
+            size.pop("form", None)
+            if size and size not in out.setdefault(name, []):
+                out[name].append(size)
+    return {f: v for f, v in out.items() if v}
+
+
+# ── Outer size from scale ─────────────────────────────
+# When the overall size is not written (a free-form cam "per CAD model"), it
+# can still be measured: a feature whose size IS written (the Ø20 bore's
+# circle, a 40 mm keyway) gives the drawing's mm per pixel, and the outline of
+# each view converts to mm. Only valid for drawings to scale; shown as an
+# estimate for the user to check.
+_CIRCLE_REFS = ("Hole", "Counterbore", "Countersink", "Boss")
+_RECT_REFS = ("Slot", "Pocket", "Keyway")
+
+
+def _median(vals):
+    vals = sorted(vals)
+    n = len(vals)
+    return (vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2) if n else None
+
+
+def scale_references(instances: dict, views: list = None, dimensions: dict = None) -> list:
+    """mm-per-pixel readings from features whose size is written."""
+    refs = []
+    for f in _CIRCLE_REFS:
+        for inst in instances.get(f) or []:
+            d = (inst.get("size") or {}).get("diameter_mm")
+            x0, y0, x1, y1 = inst["box"]
+            w, h = x1 - x0, y1 - y0
+            if d and w > 0 and h > 0 and abs(w - h) / max(w, h) <= 0.15:   # a circle, seen face-on
+                refs.append(d / ((w + h) / 2))
+    for f in _RECT_REFS:
+        for inst in instances.get(f) or []:
+            sz = inst.get("size") or {}
+            L, W = sz.get("length_mm"), sz.get("width_mm")
+            x0, y0, x1, y1 = inst["box"]
+            lo, hi = sorted((x1 - x0, y1 - y0))
+            if L and W and lo > 0 and abs((max(L, W) / min(L, W)) / (hi / lo) - 1) <= 0.2:
+                refs += [max(L, W) / hi, min(L, W) / lo]
+    dims = dimensions or {}
+    if views and dims.get("length_mm"):
+        x0, y0, x1, y1 = max(views, key=lambda v: _area(v["box"]))["box"]
+        refs.append(dims["length_mm"] / max(x1 - x0, y1 - y0))
+    return refs
+
+
+def _area(b):
+    return max(b[2] - b[0], 0) * max(b[3] - b[1], 0)
+
+
+def estimate_envelope(instances: dict, views: list, dimensions: dict = None, part_type: str = None):
+    """
+    The part's outer size from its view outlines and the drawing's scale.
+    Returns {"diameter_mm" / "length_mm" / "width_mm" / "depth_mm", "shape",
+    "extents" (largest, middle, smallest in mm), "scale_mm_per_px",
+    "references"} or None when there is no scale or no view.
+    shape: "shaft" (side view long, end view a circle), "disc" (round face view
+    and a thin side view) or "block" (top view and a thin front view).
+    """
+    views = [v for v in views or [] if _area(v["box"]) > 0]
+    refs = scale_references(instances or {}, views, dimensions)
+    if not refs or not views:
+        return None
+    k = _median(refs)
+    mm = [sorted(((v["box"][2] - v["box"][0]) * k, (v["box"][3] - v["box"][1]) * k), reverse=True)
+          for v in views]
+    main = max(mm, key=lambda ab: ab[0] * ab[1])
+    others = [ab for ab in mm if ab is not main]
+    a, b = main
+
+    def near(x, y, tol=0.2):
+        return y > 0 and abs(x - y) / y <= tol
+
+    thin = [lo for hi, lo in others if near(hi, a) or near(hi, b)] or [lo for _hi, lo in others]
+    t = min(thin) if thin else None
+    end_view = any(near(hi, lo, 0.2) and near(hi, b) for hi, lo in others)
+    if part_type == "rotational" and (end_view or a / b > 1.3):
+        shape, out, ext = "shaft", {"diameter_mm": b, "length_mm": a}, (a, b, b)
+    elif part_type == "rotational":
+        shape, out = "disc", {"diameter_mm": a, **({"length_mm": t, "depth_mm": t} if t else {})}
+        ext = (a, b, t)                     # the face may not be round (a cam)
+    else:
+        shape, out = "block", {"length_mm": a, "width_mm": b, **({"depth_mm": t} if t else {})}
+        ext = (a, b, t)
+    out = {key: round(v, 1) for key, v in out.items()
+           if v and DIMENSION_RANGES[key][0] <= v <= DIMENSION_RANGES[key][1]}
+    if not out:
+        return None
+    return {**out, "shape": shape, "extents": [round(e, 1) if e else None for e in ext],
+            "scale_mm_per_px": round(k, 4), "references": len(refs)}
+
+
+def parse_views(items, width=None, height=None) -> list:
+    """Model "views" -> [{"name", "box"}] with valid boxes."""
+    out = []
+    if isinstance(items, list):
+        for item in items[:12]:
+            if isinstance(item, dict):
+                box = _clean_box(item.get("box", item.get("bbox")), width, height)
+                if box:
+                    out.append({"name": str(item.get("name") or "view").strip()[:40], "box": box})
     return out
 
 
@@ -858,6 +1002,10 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
 
         w, h = image_size if image_size else (None, None)
         instances, instance_sizes = parse_instances(parsed.get("instances"), w, h, with_sizes=True)
+        for f, sizes_f in instance_sizes.items():    # only keyways have a form
+            if f != "Keyway":
+                for sz in sizes_f:
+                    sz.pop("form", None)
         for f in instances:            # a located feature is a found feature
             if f not in valid_features:
                 valid_features.append(f)
@@ -870,6 +1018,8 @@ def _extract_single(b64_image: str, image_format: str, feature_guide_str: str, f
             "evidence": evidence,
             "instances": instances,
             "instance_sizes": instance_sizes,
+            "feature_sizes": parse_feature_sizes(parsed.get("feature_sizes")),
+            "views": parse_views(parsed.get("views"), w, h),
             "part_type": _normalize_part_type(parsed.get("part_type")),
             "material_raw": title.get("material"),
             "tolerance_raw": title.get("tolerance"),
@@ -1014,6 +1164,15 @@ def merge_passes(samples: list, pass_names: list) -> dict:
     raw_tolerance = _first([s.get("tolerance_raw") for _n, s in ordered])
     dims = {k: _first([(s.get("dimensions") or {}).get(k) for _n, s in ordered])
             for k in DIMENSION_RANGES}
+    feature_sizes = {}
+    for _n, s in ordered:
+        for f, sizes_f in (s.get("feature_sizes") or {}).items():
+            for sz in sizes_f:
+                if sz not in feature_sizes.setdefault(f, []):
+                    feature_sizes[f].append(sz)
+    # views: the pass that outlined the most views (geometry first on a tie)
+    by_views = sorted(successful, key=lambda ns: (-len(ns[1].get("views") or []), ns[0] != "geometry"))
+    views = (by_views[0][1].get("views") or []) if by_views else []
 
     warnings = []
     part_types = [s.get("part_type") for _n, s in successful if s.get("part_type")]
@@ -1055,6 +1214,8 @@ def merge_passes(samples: list, pass_names: list) -> dict:
             "tolerance_raw": raw_tolerance,
         },
         "dimensions": dims,
+        "feature_sizes": feature_sizes,
+        "views": views,
         "warnings": warnings,
         "confidence": agreement_confidence(union, agreement, n_ok, len(pass_names), model_confs),
         "model_confidence": max(model_confs, key=lambda c: _CONF_RANK.get(c, 0)) if model_confs else None,
@@ -1127,8 +1288,12 @@ def _read_prepared(prepared: dict, provider: str, model: str, pass_names: list,
     sx, sy = prepared["original_width"] / send_w, prepared["original_height"] / send_h
     for s in samples:
         s["instances"] = scale_instances(s.get("instances") or {}, sx, sy)
+        s["views"] = [{**v, "box": scale_instances({"v": [v["box"]]}, sx, sy)["v"][0]}
+                      for v in s.get("views") or []]
     per_pass = [{"pass": n, "success": s["success"], "features": s["features"],
                  "instances": s["instances"], "instance_sizes": s.get("instance_sizes") or {},
+                 "feature_sizes": s.get("feature_sizes") or {}, "views": s.get("views") or [],
+                 "dimensions": s.get("dimensions"),
                  "counts": instance_counts(s["instances"]),
                  "usage": s.get("usage") or {},
                  "error": s.get("error"), "error_type": s.get("error_type")}
@@ -1145,12 +1310,14 @@ def _read_prepared(prepared: dict, provider: str, model: str, pass_names: list,
     last_ok = [s for s in samples if s["success"]][-1]
     instances = merge_instances([s["instances"] for s in samples if s["success"]],
                                 [s.get("instance_sizes") or {} for s in samples if s["success"]])
+    estimate = estimate_envelope(instances, merged["views"], merged["dimensions"], merged["part_type"])
 
     return {
         "success": True,
         **merged,
         "instances": instances,
         "counts": instance_counts(instances),
+        "estimated_dimensions": estimate,
         "provider": provider,
         "model": model,
         "raw_response": last_ok["raw_response"],
@@ -1459,6 +1626,10 @@ def _read_tiled(img, info: dict, provider: str, model: str, pass_names: list,
         "part_type": base.get("part_type"),
         "title_block": title,
         "dimensions": base.get("dimensions") or {k: None for k in DIMENSION_RANGES},
+        "feature_sizes": base.get("feature_sizes") or {},
+        "views": base.get("views") or [],
+        "estimated_dimensions": estimate_envelope(instances, base.get("views") or [],
+                                                  base.get("dimensions") or {}, base.get("part_type")),
         "warnings": warnings,
         "confidence": base.get("confidence"),
         "model_confidence": base.get("model_confidence"),
