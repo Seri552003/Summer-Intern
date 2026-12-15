@@ -131,7 +131,7 @@ def test_resume_keeps_finished_and_runs_the_rest(labels, tmp_path, monkeypatch):
                                "records": done + failed}))
     ran = []
 
-    def fake(data, fmt, use_cache=True, provider=None):
+    def fake(data, fmt, use_cache=True, provider=None, passes=None, tiling=None):
         assert provider == "groq"
         ran.append(1)
         return _result(["Hole"], ["Hole"])

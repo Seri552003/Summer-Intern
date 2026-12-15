@@ -1,0 +1,16 @@
+{
+  "bracket_scan.jpg": {
+    "features": ["Hole", "Slot", "Chamfer", "Face"],
+    "acceptable": ["Fillet"],
+    "equivalent": {},
+    "material": "Steel",
+    "tolerance": "0.1mm",
+    "counts": {"Hole": 4, "Slot": 2}
+  },
+  "shaft_sketch.png": {
+    "features": ["Step", "Keyway", "Thread", "Chamfer"],
+    "acceptable": ["Turning", "Face"],
+    "equivalent": {"Thread": ["Internal_Thread"]},
+    "counts": {"Keyway": 1}
+  }
+}

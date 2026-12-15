@@ -32,6 +32,8 @@
 #   python evaluate_extraction.py --limit 5 --delay 30
 #   python evaluate_extraction.py --rescore       # re-score saved predictions, no API
 #   python evaluate_extraction.py --resume        # keep finished drawings, run the rest
+#   python evaluate_extraction.py --provider anthropic --large-sheets
+#                                  # 3x3 sheets of drawings: whole sheet vs tiled
 #
 # Groq free tier has a DAILY token quota (~20 drawings). When it is hit (or a
 # Claude account runs out of credit) the run stops, saves what it has, and
@@ -63,11 +65,15 @@ PRICES_PER_MTOK = {
 }
 
 
-def default_paths(provider: str):
+def default_paths(provider: str, large_sheets: bool = False):
     """Results / report files per provider; Groq keeps the original names."""
     suffix = "" if provider == "groq" else f"_{provider}"
-    return (os.path.join(ROOT, "data", f"vlm_eval_results{suffix}.json"),
-            os.path.join(ROOT, "data", f"vlm_eval_report{suffix}.md"))
+    stem = "vlm_large_sheets" if large_sheets else "vlm_eval"
+    return (os.path.join(ROOT, "data", f"{stem}_results{suffix}.json"),
+            os.path.join(ROOT, "data", f"{stem}_report{suffix}.md"))
+
+
+LARGE_SHEET_GRID = (3, 3)     # drawings per large sheet: columns x rows
 
 
 # ════════════════════════════════════════════════════
@@ -166,15 +172,24 @@ def match_instances(pred_boxes: list, true_instances: list) -> list:
 
 
 def score_instances(pred: dict, label: dict) -> dict:
-    """Counts + localization for one drawing. pred = {feature: [box, ...]}."""
-    true = label.get("instances", {})
-    feats = sorted(set(true) | {f for f, b in pred.items() if b})
+    """Counts + localization for one drawing. pred = {feature: [box, ...]}.
+    A label may give boxes ("instances", as the generator does) or, for a
+    hand-labelled real drawing, only "counts": then only counts are scored
+    (matched = None) for the features without boxes."""
+    true = label.get("instances") or {}
+    counts = label.get("counts") or {}
+    feats = sorted(set(true) | set(counts) | {f for f, b in pred.items() if b})
     per_feature = {}
     for f in feats:
-        boxes, insts = pred.get(f, []), true.get(f, [])
-        m = match_instances(boxes, insts)
-        per_feature[f] = {"true": len(insts), "pred": len(boxes), "matched": len(m),
-                          "ious": [round(x[2], 4) for x in m]}
+        boxes = pred.get(f, [])
+        if f in true or ("instances" in label and f not in counts):
+            insts = true.get(f, [])
+            m = match_instances(boxes, insts)
+            per_feature[f] = {"true": len(insts), "pred": len(boxes), "matched": len(m),
+                              "ious": [round(x[2], 4) for x in m]}
+        else:
+            per_feature[f] = {"true": int(counts.get(f, 0)), "pred": len(boxes), "matched": None,
+                              "ious": []}
     return {
         "per_feature": per_feature,
         "counts_exact": all(r["true"] == r["pred"] for r in per_feature.values()),
@@ -184,7 +199,7 @@ def score_instances(pred: dict, label: dict) -> dict:
 def aggregate_instances(complete: list, labels: dict, mode: str) -> dict:
     """Count / localization metrics of one mode over drawings with instance output."""
     pairs = exact_pairs = abs_err = drawings = drawings_exact = 0
-    tp = fp = fn = 0
+    tp = fp = fn = located = 0
     ious, per_feature = [], {}
     for rec in complete:
         pred = instances_for_mode(rec["result"], mode)
@@ -197,13 +212,17 @@ def aggregate_instances(complete: list, labels: dict, mode: str) -> dict:
             pairs += 1
             exact_pairs += r["true"] == r["pred"]
             abs_err += abs(r["true"] - r["pred"])
+            row = per_feature.setdefault(f, {"true": 0, "pred": 0, "matched": None})
+            row["true"] += r["true"]
+            row["pred"] += r["pred"]
+            if r["matched"] is None:            # counts-only label
+                continue
+            located += 1
             tp += r["matched"]
             fp += r["pred"] - r["matched"]
             fn += r["true"] - r["matched"]
             ious += r["ious"]
-            row = per_feature.setdefault(f, {"true": 0, "pred": 0, "matched": 0})
-            for k in row:
-                row[k] += r[k]
+            row["matched"] = (row["matched"] or 0) + r["matched"]
     if not drawings:
         return {"drawings": 0}
     return {
@@ -211,9 +230,9 @@ def aggregate_instances(complete: list, labels: dict, mode: str) -> dict:
         "count_accuracy": round(exact_pairs / pairs, 4) if pairs else 1.0,
         "count_mae": round(abs_err / pairs, 4) if pairs else 0.0,
         "drawings_all_counts_right": round(drawings_exact / drawings, 4),
-        "loc": {**_prf(tp, fp, fn), "tp": tp, "fp": fp, "fn": fn},
-        "mean_iou": round(sum(ious) / len(ious), 4) if ious else 0.0,
-        "iou50_rate": round(sum(i >= 0.5 for i in ious) / len(ious), 4) if ious else 0.0,
+        "loc": {**_prf(tp, fp, fn), "tp": tp, "fp": fp, "fn": fn} if located else None,
+        "mean_iou": (round(sum(ious) / len(ious), 4) if ious else 0.0) if located else None,
+        "iou50_rate": (round(sum(i >= 0.5 for i in ious) / len(ious), 4) if ious else 0.0) if located else None,
         "per_feature": dict(sorted(per_feature.items())),
     }
 
@@ -253,6 +272,8 @@ def aggregate(records: list, labels: dict) -> dict:
         for rec in complete:
             label = labels[rec["image"]]
             pred = predictions_for_mode(rec["result"], mode)
+            if pred is None:          # this run did not use that pass (e.g. single-pass)
+                continue
             s = score_prediction(pred, label)
             tp, fp, fn = tp + s["tp"], fp + s["fp"], fn + s["fn"]
             exact += s["exact"]
@@ -270,17 +291,22 @@ def aggregate(records: list, labels: dict) -> dict:
                          "per_feature": dict(sorted(per_feature.items())),
                          "instances": aggregate_instances(complete, labels, mode)}
 
-    mat_ok = tol_ok = n = 0
+    # material / tolerance are optional in hand-made labels: score where given
+    mat_ok = tol_ok = n = n_mat = n_tol = 0
     for rec in complete:
-        res = rec["result"]
+        res, lab = rec["result"], labels[rec["image"]]
         n += 1
         tb = res.get("title_block") or {}
-        mat_ok += tb.get("material") == labels[rec["image"]]["material"]
-        tol_ok += tb.get("tolerance") == labels[rec["image"]]["tolerance"]
+        if lab.get("material"):
+            n_mat += 1
+            mat_ok += tb.get("material") == lab["material"]
+        if lab.get("tolerance"):
+            n_tol += 1
+            tol_ok += tb.get("tolerance") == lab["tolerance"]
     summary["title_block"] = {
-        "drawings": n,
-        "material_accuracy": round(mat_ok / n, 4) if n else 0.0,
-        "tolerance_accuracy": round(tol_ok / n, 4) if n else 0.0,
+        "drawings": n, "material_labelled": n_mat, "tolerance_labelled": n_tol,
+        "material_accuracy": round(mat_ok / n_mat, 4) if n_mat else 0.0,
+        "tolerance_accuracy": round(tol_ok / n_tol, 4) if n_tol else 0.0,
     }
     summary["usage"] = usage_totals(records)
     return summary
@@ -300,11 +326,16 @@ def render_report(summary: dict, records: list, labels: dict, model: str) -> str
              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for mode in MODES:
         s = summary[mode]
+        if not s["drawings"]:
+            continue
         lines.append(f"| {mode} | {s['precision']:.1%} | {s['recall']:.1%} | {s['f1']:.1%} | "
                      f"{s['exact_match_rate']:.1%} | {s['tp']} | {s['fp']} | {s['fn']} |")
     tb = summary["title_block"]
-    lines += ["", f"Title block: material {tb['material_accuracy']:.1%}, "
-                  f"tolerance {tb['tolerance_accuracy']:.1%} ({tb['drawings']} drawings)"]
+    if tb.get("material_labelled", tb["drawings"]) or tb.get("tolerance_labelled", tb["drawings"]):
+        lines += ["", f"Title block: material {tb['material_accuracy']:.1%} "
+                      f"({tb.get('material_labelled', tb['drawings'])} drawings), "
+                      f"tolerance {tb['tolerance_accuracy']:.1%} "
+                      f"({tb.get('tolerance_labelled', tb['drawings'])} drawings)"]
     usage = summary.get("usage") or {}
     if usage.get("input_tokens") or usage.get("output_tokens"):
         cost = estimate_cost(usage, model)
@@ -345,13 +376,15 @@ def _instance_report(summary: dict, records: list, labels: dict) -> list:
         s = summary[mode]["instances"]
         if not s.get("drawings"):
             continue
+        loc = s["loc"]
+        boxes = (f"{loc['precision']:.1%} | {loc['recall']:.1%} | {loc['f1']:.1%} | "
+                 f"{s['mean_iou']:.2f} | {s['iou50_rate']:.1%}") if loc else "— | — | — | — | —"
         lines.append(f"| {mode} | {s['count_accuracy']:.1%} | {s['count_mae']:.2f} | "
-                     f"{s['drawings_all_counts_right']:.1%} | {s['loc']['precision']:.1%} | "
-                     f"{s['loc']['recall']:.1%} | {s['loc']['f1']:.1%} | {s['mean_iou']:.2f} | "
-                     f"{s['iou50_rate']:.1%} |")
+                     f"{s['drawings_all_counts_right']:.1%} | {boxes} |")
     lines += ["", "| Feature (union) | True instances | Predicted | Matched |", "| --- | --- | --- | --- |"]
     for f, row in summary["union"]["instances"]["per_feature"].items():
-        lines.append(f"| {f} | {row['true']} | {row['pred']} | {row['matched']} |")
+        matched = "—" if row["matched"] is None else row["matched"]
+        lines.append(f"| {f} | {row['true']} | {row['pred']} | {matched} |")
     lines += ["", "| Drawing (union) | True counts | Predicted counts |", "| --- | --- | --- |"]
     for rec in records:
         if not is_complete_record(rec):
@@ -428,6 +461,164 @@ def _strip(result: dict) -> dict:
     return {k: v for k, v in (result or {}).items() if k != "raw_response"}
 
 
+# ════════════════════════════════════════════════════
+# LARGE SHEETS (tiling)
+# ════════════════════════════════════════════════════
+
+def build_large_sheets(images_dir: str, labels: dict, grid=LARGE_SHEET_GRID) -> list:
+    """
+    Large sheets made of labelled drawings placed side by side at full size
+    (3 x 3 A4 drawings ~ one A1 sheet), with the combined ground truth. Sent
+    whole, such a sheet is downscaled ~2.3x; tiles read it at full size.
+    Returns [{"name", "drawings", "bytes", "label"}]; leftover drawings are unused.
+    """
+    from PIL import Image
+    import io
+    cols, rows = grid
+    per = cols * rows
+    names = sorted(n for n in labels if "instances" in labels[n])
+    sheets = []
+    for k in range(len(names) // per):
+        group = names[k * per:(k + 1) * per]
+        imgs = []
+        for n in group:
+            with Image.open(os.path.join(images_dir, n)) as im:
+                imgs.append(im.convert("RGB"))
+        w, h = max(i.width for i in imgs), max(i.height for i in imgs)
+        sheet = Image.new("RGB", (w * cols, h * rows), (255, 255, 255))
+        instances = {}
+        for i, (n, im) in enumerate(zip(group, imgs)):
+            r, c = divmod(i, cols)
+            ox, oy = c * w, r * h
+            sheet.paste(im, (ox, oy))
+            for f, insts in labels[n]["instances"].items():
+                for inst in insts:
+                    instances.setdefault(f, []).append({
+                        "id": f"{n}:{inst['id']}",
+                        "boxes": [[b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy] for b in inst["boxes"]]})
+        buf = io.BytesIO()
+        sheet.save(buf, format="PNG", optimize=True)
+        sheets.append({"name": f"sheet_{k + 1}", "drawings": group, "bytes": buf.getvalue(),
+                       "label": {"instances": instances,
+                                 "counts": {f: len(v) for f, v in instances.items()},
+                                 "image_size": list(sheet.size)}})
+    return sheets
+
+
+LARGE_METHODS = [("whole", "off"), ("tiled", "on")]
+
+
+def run_large_sheets(sheets: list, extract_fn, log=print) -> list:
+    """extract_fn(png_bytes, tiling) for every sheet, whole and tiled."""
+    records = []
+    for i, sh in enumerate(sheets, start=1):
+        rec = {"sheet": sh["name"], "drawings": sh["drawings"]}
+        for method, tiling in LARGE_METHODS:
+            t0 = time.time()
+            res = extract_fn(sh["bytes"], tiling)
+            secs = round(time.time() - t0, 2)
+            if hit_daily_limit(res):
+                log(f"[{i}/{len(sheets)}] {sh['name']} {method:<6} STOPPED: {res.get('error', 'quota')}")
+                return records
+            used = usage_totals([{"result": res}])
+            tiles = ((res.get("image_info") or {}).get("tiling") or {}).get("tiles")
+            log(f"[{i}/{len(sheets)}] {sh['name']} {method:<6} {secs:>6}s  "
+                + ("ok" if res.get("success") else f"FAILED: {res.get('error')}")
+                + (f"  tiles: {tiles}" if tiles else "")
+                + (f"  counts: {_fmt_counts(res.get('counts') or {})}" if res.get("success") else "")
+                + (f"  tokens: {used['input_tokens']} in / {used['output_tokens']} out"
+                   if used["output_tokens"] else ""))
+            rec[method] = _strip(res)
+        records.append(rec)
+    return records
+
+
+def aggregate_large_sheets(records: list, sheets: list) -> dict:
+    labels = {sh["name"]: sh["label"] for sh in sheets}
+    out = {}
+    for method, _t in LARGE_METHODS:
+        recs = [{"image": r["sheet"], "result": r[method]} for r in records
+                if (r.get(method) or {}).get("success")]
+        s = aggregate_instances(recs, labels, "union")
+        s["usage"] = usage_totals(recs)
+        s["requests"] = sum(len(r["result"].get("per_pass", [])) for r in recs)
+        out[method] = s
+    return out
+
+
+def render_large_report(summary: dict, records: list, sheets: list, model: str) -> str:
+    lab = {sh["name"]: sh for sh in sheets}
+    first = sheets[0]["label"]["image_size"] if sheets else ["?", "?"]
+    lines = ["# Large sheets: whole sheet vs tiles", "",
+             f"Model: `{model}` · {len(records)} sheet(s) of {LARGE_SHEET_GRID[0]} x {LARGE_SHEET_GRID[1]} "
+             f"labelled drawings at full size ({first[0]} x {first[1]} px each).", "",
+             "*Whole*: the sheet is sent as one image (downscaled to fit). *Tiled*: an overview plus "
+             "overlapping full-resolution tiles; boxes are mapped back to the sheet.", "",
+             "| Method | Requests | Count accuracy | Count MAE | Box precision | Box recall | Box F1 | "
+             "Mean IoU | Tokens (in / out) | Est. cost |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for method, _t in LARGE_METHODS:
+        s = summary.get(method) or {}
+        if not s.get("drawings"):
+            lines.append(f"| {method} | — | not run | | | | | | | |")
+            continue
+        cost = estimate_cost(s["usage"], model)
+        lines.append(f"| {method} | {s['requests']} | {s['count_accuracy']:.1%} | {s['count_mae']:.2f} | "
+                     f"{s['loc']['precision']:.1%} | {s['loc']['recall']:.1%} | {s['loc']['f1']:.1%} | "
+                     f"{s['mean_iou']:.2f} | {s['usage']['input_tokens']:,} / {s['usage']['output_tokens']:,} | "
+                     + (f"${cost:.2f}" if cost is not None else "—") + " |")
+    lines += ["", "| Sheet | True counts | Whole sheet | Tiled |", "| --- | --- | --- | --- |"]
+    for r in records:
+        true = lab[r["sheet"]]["label"]["counts"]
+        got = [_fmt_counts((r.get(m) or {}).get("counts") or {}) if (r.get(m) or {}).get("success")
+               else "(failed)" for m, _t in LARGE_METHODS]
+        lines.append(f"| {r['sheet']} | {_fmt_counts(true)} | {got[0]} | {got[1]} |")
+    lines += ["", "| Feature | True instances | Found whole (matched) | Found tiled (matched) |",
+              "| --- | --- | --- | --- |"]
+    feats = sorted(set().union(*[set((summary.get(m) or {}).get("per_feature", {})) for m, _t in LARGE_METHODS]))
+    for f in feats:
+        w = (summary.get("whole") or {}).get("per_feature", {}).get(f, {})
+        t = (summary.get("tiled") or {}).get("per_feature", {}).get(f, {})
+        true = w.get("true", t.get("true", 0))
+        lines.append(f"| {f} | {true} | {w.get('pred', 0)} ({w.get('matched', 0)}) | "
+                     f"{t.get('pred', 0)} ({t.get('matched', 0)}) |")
+    lines += ["", "Sheets: " + "; ".join(f"{r['sheet']} = {', '.join(lab[r['sheet']]['drawings'])}"
+                                         for r in records)]
+    return "\n".join(lines) + "\n"
+
+
+def main_large_sheets(args, ife, provider: str, model: str, labels: dict, out_path: str, report_path: str):
+    sheets = build_large_sheets(args.images, labels)
+    if args.limit:
+        sheets = sheets[:args.limit]
+    if not sheets:
+        sys.exit("Not enough labelled drawings with instance boxes to build a large sheet.")
+    if args.rescore:
+        with open(out_path) as f:
+            saved = json.load(f)
+        records, model = saved["records"], saved.get("model", model)
+    else:
+        if provider == "groq" and ife.client is None:
+            sys.exit("GROQ_API_KEY is not set — the evaluation calls the real vision model.")
+        passes = ife.default_passes(provider)
+        tiles = len(ife.tile_grid(*sheets[0]["label"]["image_size"])[0])
+        n_req = len(sheets) * len(passes) * (1 + 1 + tiles)
+        print(f"Provider: {provider} · model: {model} · passes: {', '.join(passes)}")
+        print(f"{len(sheets)} sheet(s), {tiles} tiles each: {n_req} requests in total.")
+        records = run_large_sheets(sheets, lambda b, tiling: ife.extract_features_from_image(
+            b, "png", use_cache=False, provider=provider, passes=passes, tiling=tiling))
+    summary = aggregate_large_sheets(records, sheets)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, "w") as f:
+        json.dump({"provider": provider, "model": model, "prompt_version": ife.PROMPT_VERSION,
+                   "grid": list(LARGE_SHEET_GRID), "summary": summary, "records": records}, f, indent=2)
+    report = render_large_report(summary, records, sheets, model)
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write(report)
+    print("\n" + report)
+    print(f"Saved {out_path} and {report_path}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Evaluate the VLM feature extractor on labelled drawings.")
     ap.add_argument("--images", default=DEFAULT_IMAGES)
@@ -444,6 +635,10 @@ def main(argv=None):
     ap.add_argument("--rescore", action="store_true", help="re-score saved predictions, no API calls")
     ap.add_argument("--resume", action="store_true",
                     help="keep fully finished drawings from --out and only run the rest")
+    ap.add_argument("--tiling", choices=["off", "auto", "on"], default="off",
+                    help="read large drawings in tiles (default off; use auto for real scans)")
+    ap.add_argument("--large-sheets", action="store_true",
+                    help="build 3x3 sheets of drawings and compare whole-sheet vs tiled reading")
     args = ap.parse_args(argv)
 
     if not os.path.exists(args.labels):
@@ -465,9 +660,11 @@ def main(argv=None):
     if args.effort:
         ife.ANTHROPIC_EFFORT = args.effort
     model = ife.ANTHROPIC_VISION_MODEL if provider == "anthropic" else ife.VISION_MODEL
-    out_default, report_default = default_paths(provider)
+    out_default, report_default = default_paths(provider, large_sheets=args.large_sheets)
     out_path, report_path = args.out or out_default, args.report or report_default
     delay = args.delay if args.delay is not None else (15.0 if provider == "groq" else 0.0)
+    if args.large_sheets:
+        return main_large_sheets(args, ife, provider, model, labels, out_path, report_path)
 
     if args.rescore:
         with open(out_path) as f:
@@ -494,8 +691,11 @@ def main(argv=None):
         print(f"Provider: {provider} · model: {model}"
               + (f" · effort: {ife.ANTHROPIC_EFFORT}" if provider == "anthropic" else ""))
         new = run_evaluation(args.images, labels,
+                             # both passes, so all three modes can be compared
+                             # (a tiled result is scored as union only)
                              lambda b, fmt: ife.extract_features_from_image(
-                                 b, fmt, use_cache=False, provider=provider),
+                                 b, fmt, use_cache=False, provider=provider,
+                                 passes=ife.EXTRACTION_PASSES, tiling=args.tiling),
                              delay_s=delay, limit=args.limit, skip=[r["image"] for r in kept])
         records = sorted(kept + [{**r, "result": _strip(r["result"])} for r in new],
                          key=lambda r: r["image"])

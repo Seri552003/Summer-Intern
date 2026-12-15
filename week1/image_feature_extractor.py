@@ -117,6 +117,34 @@ MAX_ENCODED_MB = 3.0
 #   "annotation" -> text callouts, symbols, notes, title block (M10, R5, C1, 45 deg ...)
 EXTRACTION_PASSES = ["geometry", "annotation"]
 
+# Passes used by default, per provider (measured on the 19 labelled drawings):
+#   Qwen   -- union of both passes: recall 92.9 % (geometry) -> 95.7 % (union)
+#   Claude -- missed nothing in either pass; the annotation pass alone scored
+#             best (F1 99.3 % vs 97.2 % for the union) at half the cost
+# Override with env VLM_PASSES, e.g. "geometry,annotation".
+DEFAULT_PASSES = {"groq": ["geometry", "annotation"], "anthropic": ["annotation"]}
+
+
+def default_passes(provider: str) -> list:
+    env = [p.strip() for p in os.getenv("VLM_PASSES", "").split(",") if p.strip()]
+    return env or list(DEFAULT_PASSES.get(provider, EXTRACTION_PASSES))
+
+# ── Tiling (large sheets) ────────────────────────────
+# A large sheet sent whole is downscaled until small holes and callouts are a
+# few pixels. Instead it is cut into overlapping tiles read at full resolution
+# (plus one downscaled overview for the title block and part type), and the
+# boxes are mapped back to sheet pixels.
+#   VLM_TILING = auto (default: tile Claude reads of sheets with a long side
+#                >= TILE_MIN_SIDE_PX) | on (always, when larger than a tile) | off
+TILING = os.getenv("VLM_TILING", "auto").strip().lower()
+TILE_MIN_SIDE_PX = 3000
+TILE_SIZE_PX = 1600          # fits Claude's image limits without downscaling
+TILE_OVERLAP_PX = 256        # a feature smaller than this lies whole in some tile
+MAX_TILES = 24
+TILE_PDF_DPI = 200           # PDFs are rendered at this resolution for tiling ...
+TILE_PDF_MAX_SIDE_PX = 7000  # ... but no larger than this
+TILE_WORKERS = 4             # tiles read at once (Claude)
+
 # Passes ko parallel chalana latency lagbhag aadhi karta hai, lekin free tier
 # pe ek saath 2 requests tokens-per-minute limit jaldi hit karti hain.
 # Isliye default sequential; paid tier pe True kar do.
@@ -286,8 +314,10 @@ def _is_pdf(image_bytes: bytes, image_format: str = None) -> bool:
     return image_bytes[:5] == b"%PDF-" or (image_format or "").lower() == "pdf"
 
 
-def _render_pdf_first_page(pdf_bytes: bytes):
-    """PDF ka pehla page PIL image me render karo (lambi side ~MAX_SIDE_PX)."""
+def _render_pdf_first_page(pdf_bytes: bytes, dpi: int = None):
+    """PDF ka pehla page PIL image me render karo. Default: lambi side
+    ~MAX_SIDE_PX. dpi diya ho (tiling) to us resolution pe, max
+    TILE_PDF_MAX_SIDE_PX."""
     try:
         import pypdfium2 as pdfium
     except ImportError as e:
@@ -299,7 +329,10 @@ def _render_pdf_first_page(pdf_bytes: bytes):
             raise ImagePreparationError("The PDF has no pages.")
         page = pdf[0]
         w_pt, h_pt = page.get_size()
-        scale = MAX_SIDE_PX / max(w_pt, h_pt, 1)
+        if dpi:
+            scale = min(dpi / 72.0, TILE_PDF_MAX_SIDE_PX / max(w_pt, h_pt, 1))
+        else:
+            scale = MAX_SIDE_PX / max(w_pt, h_pt, 1)
         img = page.render(scale=scale).to_pil()
         return img, n_pages
     except ImagePreparationError:
@@ -308,21 +341,13 @@ def _render_pdf_first_page(pdf_bytes: bytes):
         raise ImagePreparationError(f"Could not read the PDF: {e}") from e
 
 
-def prepare_image(image_bytes: bytes, image_format: str = None) -> dict:
+def load_image(image_bytes: bytes, image_format: str = None, pdf_dpi: int = None):
     """
-    Upload ko model ke liye taiyaar karo:
-      - PDF -> pehla page render
-      - EXIF orientation fix (phone photos)
-      - transparency (RGBA / LA / palette) ko WHITE background pe flatten --
-        warna transparent area kai decoders me kaala dikhta hai aur black
-        lines gayab ho jaati hain
-      - lambi side > MAX_SIDE_PX ho to chhota (LANCZOS)
-      - PNG encode; MAX_ENCODED_MB se bada ho to JPEG (quality 90 -> 60),
-        phir bhi bada ho to aur chhota
-    Returns {"bytes", "format", "width", "height", "original_width",
-             "original_height", "resized", "from_pdf", "pdf_pages",
-             "size_kb", "warnings"}.
-    Raises ImagePreparationError agar file padhi na ja sake.
+    Upload -> (RGB PIL image at full resolution, info). PDF: first page
+    rendered (pdf_dpi=None: long side ~MAX_SIDE_PX; else at that dpi). EXIF
+    rotation fixed; transparency flattened onto WHITE (warna transparent area
+    kai decoders me kaala dikhta hai aur black lines gayab ho jaati hain).
+    info = {"from_pdf", "pdf_pages", "warnings"}.
     """
     from PIL import Image, ImageOps
 
@@ -335,7 +360,7 @@ def prepare_image(image_bytes: bytes, image_format: str = None) -> dict:
     warnings = []
     from_pdf, pdf_pages = False, 0
     if _is_pdf(image_bytes, image_format):
-        img, pdf_pages = _render_pdf_first_page(image_bytes)
+        img, pdf_pages = _render_pdf_first_page(image_bytes, dpi=pdf_dpi)
         from_pdf = True
         if pdf_pages > 1:
             warnings.append(f"PDF has {pdf_pages} pages — only the first page was analysed.")
@@ -347,9 +372,6 @@ def prepare_image(image_bytes: bytes, image_format: str = None) -> dict:
             raise ImagePreparationError(f"Could not read the image: {e}") from e
         img = ImageOps.exif_transpose(img)
 
-    orig_w, orig_h = img.size
-
-    # transparency -> white
     if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
         rgba = img.convert("RGBA")
         bg = Image.new("RGB", rgba.size, (255, 255, 255))
@@ -357,7 +379,18 @@ def prepare_image(image_bytes: bytes, image_format: str = None) -> dict:
         img = bg
     elif img.mode != "RGB":
         img = img.convert("RGB")
+    return img, {"from_pdf": from_pdf, "pdf_pages": pdf_pages, "warnings": warnings}
 
+
+def prepare_pil(img, from_pdf: bool = False, pdf_pages: int = 0, warnings=None) -> dict:
+    """RGB PIL image -> what is sent: lambi side > MAX_SIDE_PX ho to chhota
+    (LANCZOS), PNG encode; MAX_ENCODED_MB se bada ho to JPEG (quality 90 -> 60),
+    phir bhi bada ho to aur chhota. Same keys as prepare_image()."""
+    from PIL import Image
+
+    warnings = list(warnings or [])
+    orig_w, orig_h = img.size
+    img = img.copy()
     resized = False
     if max(img.size) > MAX_SIDE_PX:
         img.thumbnail((MAX_SIDE_PX, MAX_SIDE_PX), Image.LANCZOS)
@@ -393,6 +426,23 @@ def prepare_image(image_bytes: bytes, image_format: str = None) -> dict:
         "resized": resized, "from_pdf": from_pdf, "pdf_pages": pdf_pages,
         "size_kb": round(len(data) / 1024, 1), "warnings": warnings,
     }
+
+
+def prepare_image(image_bytes: bytes, image_format: str = None) -> dict:
+    """
+    Upload ko model ke liye taiyaar karo (load_image + prepare_pil):
+      - PDF -> pehla page render
+      - EXIF orientation fix (phone photos)
+      - transparency ko WHITE background pe flatten
+      - lambi side > MAX_SIDE_PX ho to chhota (LANCZOS)
+      - PNG encode; MAX_ENCODED_MB se bada ho to JPEG
+    Returns {"bytes", "format", "width", "height", "original_width",
+             "original_height", "resized", "from_pdf", "pdf_pages",
+             "size_kb", "warnings"}.
+    Raises ImagePreparationError agar file padhi na ja sake.
+    """
+    img, info = load_image(image_bytes, image_format)
+    return prepare_pil(img, **info)
 
 
 def _encode_image(image_bytes: bytes) -> str:
@@ -801,9 +851,14 @@ def agreement_confidence(union: list, agreement: dict, passes_succeeded: int,
       medium : ratio >= 0.4
       low    : baaki, ya kuch bhi detect nahi hua
     Agar koi pass fail hua ya kisi pass ne khud "low" kaha -> max "medium".
+    Sirf EK pass maanga ho to agreement ka matlab nahi -- tab model ki apni
+    confidence use hoti hai.
     """
     if not union or passes_succeeded == 0:
         return "low"
+    if passes_requested == 1:
+        own = str(model_confidences[0] if model_confidences else "").lower()
+        return own if own in ("high", "medium", "low") else "medium"
     ratio = sum(1 for f in union if agreement.get(f, 0) >= passes_succeeded) / len(union)
     level = "high" if ratio >= 0.75 else "medium" if ratio >= 0.4 else "low"
     capped = passes_succeeded < passes_requested or "low" in model_confidences
@@ -964,82 +1019,24 @@ def _failure(msg: str, **extra) -> dict:
     return out
 
 
-def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
-                                passes: list = None, parallel: bool = None,
-                                use_cache: bool = True, provider: str = None) -> dict:
-    """
-    Main entry point. Drawing (PNG / JPG / PDF bytes) leke features, title
-    block aur dimensions extract karta hai.
+def _feature_guide_str() -> str:
+    return "\n".join(f"- {f}: {FEATURE_GUIDE.get(f, 'no description')}" for f in GEOMETRY_FEATURES)
 
-    passes   : default EXTRACTION_PASSES (["geometry", "annotation"]); evaluation
-               ke liye sirf ek pass bhi diya ja sakta hai.
-    parallel : passes ek saath chalao (default PARALLEL_PASSES).
-    use_cache: same prepared image + same passes + same model -> cached result.
-    provider : "groq" / "anthropic" (default VLM_PROVIDER).
 
-    Returns (success case):
-        {
-            "success": True,
-            "features": [...],             # validated, union across passes
-            "rejected_features": [...],    # out-of-vocabulary terms (dropped)
-            "confidence": "high/medium/low",   # agreement-based
-            "model_confidence": "...",     # best self-reported by the model
-            "sample_agreement": {feature: passes_seen},
-            "unanimous_features": [...],   # seen in every successful pass
-            "partial_features": [...],     # seen in only some -> user verifies
-            "evidence": {feature: ["geometry: 4x circles in top view", ...]},
-            "part_type": "rotational/prismatic/uncertain/None",
-            "title_block": {"material": "Steel"/None, "tolerance": "0.02mm"/None,
-                            "material_raw": ..., "tolerance_raw": ...},
-            "dimensions": {"diameter_mm": ..., "length_mm": ..., "width_mm": ..., "depth_mm": ...},
-            "instances": {"Hole": [{"box": [x0, y0, x1, y1], "passes": 2}, ...], ...},
-                                           # boxes in ORIGINAL image pixels
-            "counts": {"Hole": 4, ...},    # merged instances per counted feature
-            "warnings": [...],             # consistency / preparation notes
-            "per_pass": [{"pass", "success", "features", "instances", "counts", "usage"}, ...],
-            "provider": "groq/anthropic", "model": "...",
-            "image_info": {...},           # what was actually sent
-            "passes_requested": int, "passes_succeeded": int,
-            "consensus_mode": "union", "cached": bool, "notes": "...", "raw_response": "...",
-        }
-    """
-    provider = (provider or VLM_PROVIDER).strip().lower()
-    if provider not in PROVIDERS:
-        return _failure(f"Unknown VLM provider '{provider}' — use one of {', '.join(PROVIDERS)}.")
-    if provider == "groq" and client is None:
-        return _failure("GROQ_API_KEY not configured.")
-    model = ANTHROPIC_VISION_MODEL if provider == "anthropic" else VISION_MODEL
-
-    pass_names = list(passes or EXTRACTION_PASSES)
-    unknown = [p for p in pass_names if p not in PASS_FOCUS]
-    if unknown:
-        return _failure(f"Unknown extraction pass(es): {unknown}")
-
-    try:
-        prepared = prepare_image(image_bytes, image_format)
-    except ImagePreparationError as e:
-        return _failure(str(e))
-
-    effort = ANTHROPIC_EFFORT if provider == "anthropic" else REASONING_EFFORT
-    key = (hashlib.sha256(prepared["bytes"]).hexdigest(), PROMPT_VERSION, provider, model,
-           effort, tuple(pass_names))
-    if use_cache and key in _CACHE:
-        _CACHE.move_to_end(key)
-        cached = copy.deepcopy(_CACHE[key])
-        cached["cached"] = True
-        return cached
-
+def _read_prepared(prepared: dict, provider: str, model: str, pass_names: list,
+                   parallel: bool = None, context: str = None) -> dict:
+    """All passes on ONE prepared image -> merged result (or failure). Boxes are
+    in the prepared image's ORIGINAL pixels. context: extra prompt text (tiles)."""
     if provider == "anthropic":
         send_bytes, send_w, send_h = _fit_for_claude(prepared, model)
     else:
         send_bytes, send_w, send_h = prepared["bytes"], prepared["width"], prepared["height"]
     b64_image = _encode_image(send_bytes)
-    feature_guide_str = "\n".join(
-        f"- {f}: {FEATURE_GUIDE.get(f, 'no description')}" for f in GEOMETRY_FEATURES
-    )
+    feature_guide_str = _feature_guide_str()
 
     def run(p):
-        return _extract_single(b64_image, prepared["format"], feature_guide_str, PASS_FOCUS[p],
+        focus = PASS_FOCUS[p] + (f"\n\n{context}" if context else "")
+        return _extract_single(b64_image, prepared["format"], feature_guide_str, focus,
                                image_size=(send_w, send_h), provider=provider)
 
     # Claude's rate limits are far above two concurrent requests; Groq's free tier is not.
@@ -1062,7 +1059,8 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
                 break
 
     image_info = {k: v for k, v in prepared.items() if k != "bytes"}
-    image_info.update(sent_width=send_w, sent_height=send_h)
+    image_info.update(sent_width=send_w, sent_height=send_h,
+                      box_frame=[prepared["original_width"], prepared["original_height"]])
     # boxes: sent-image pixels -> original-image pixels
     sx, sy = prepared["original_width"] / send_w, prepared["original_height"] / send_h
     for s in samples:
@@ -1084,7 +1082,7 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
     last_ok = [s for s in samples if s["success"]][-1]
     instances = merge_instances([s["instances"] for s in samples if s["success"]])
 
-    result = {
+    return {
         "success": True,
         **merged,
         "instances": instances,
@@ -1098,9 +1096,307 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
         "image_info": image_info,
         "cached": False,
     }
+
+
+# ═══════════════════════════════════════════════════
+# 6. TILING (large sheets)
+# ═══════════════════════════════════════════════════
+
+def tile_grid(width: int, height: int, size: int = TILE_SIZE_PX, overlap: int = TILE_OVERLAP_PX,
+              max_tiles: int = MAX_TILES):
+    """
+    Overlapping tiles covering a width x height sheet, row by row. Each tile
+    has a "core": its share of the sheet with every overlap split at its
+    middle. The cores tile the sheet exactly, so a box is kept only from the
+    tile whose core holds its centre -- no double counting in the overlaps.
+    Returns (tiles, cols, rows); tile = {"name", "row", "col", "box", "core"}.
+    """
+    while True:
+        def starts(total):
+            if total <= size:
+                return [0]
+            n = math.ceil((total - overlap) / (size - overlap))
+            step = (total - size) / (n - 1)
+            return [round(i * step) for i in range(n)]
+        xs, ys = starts(width), starts(height)
+        if len(xs) * len(ys) <= max_tiles:
+            break
+        size = int(size * 1.25)          # very large sheet: fewer, bigger tiles
+
+    def cores(st, total):
+        out = []
+        for i, s0 in enumerate(st):
+            lo = 0 if i == 0 else (st[i - 1] + size + s0) / 2
+            hi = total if i == len(st) - 1 else (s0 + size + st[i + 1]) / 2
+            out.append((lo, hi))
+        return out
+
+    cx, cy = cores(xs, width), cores(ys, height)
+    tiles = []
+    for r, y0 in enumerate(ys):
+        for c, x0 in enumerate(xs):
+            tiles.append({"name": f"tile {r + 1}.{c + 1}", "row": r, "col": c,
+                          "box": [x0, y0, min(x0 + size, width), min(y0 + size, height)],
+                          "core": [cx[c][0], cy[r][0], cx[c][1], cy[r][1]]})
+    return tiles, len(xs), len(ys)
+
+
+def merge_tile_fragments(kept: dict, gap: float = 4.0) -> dict:
+    """
+    kept = {feature: [(box, passes, tile_index), ...]} in sheet pixels. Boxes
+    of the same feature from DIFFERENT tiles that touch or overlap are one
+    feature cut by a tile edge (or seen twice near a core border): they are
+    joined into their union box.
+    """
+    out = {}
+    for feat, items in kept.items():
+        parent = list(range(len(items)))
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                (a, _pa, ta), (b, _pb, tb) = items[i], items[j]
+                if ta != tb and (a[0] - gap <= b[2] and b[0] - gap <= a[2]
+                                 and a[1] - gap <= b[3] and b[1] - gap <= a[3]):
+                    parent[find(i)] = find(j)
+        groups = {}
+        for i, it in enumerate(items):
+            groups.setdefault(find(i), []).append(it)
+        out[feat] = [{"box": [round(min(b[0] for b, _p, _t in g), 1), round(min(b[1] for b, _p, _t in g), 1),
+                              round(max(b[2] for b, _p, _t in g), 1), round(max(b[3] for b, _p, _t in g), 1)],
+                      "passes": max(p for _b, p, _t in g)}
+                     for g in groups.values()]
+    return {f: v for f, v in out.items() if v}
+
+
+def _tile_context(tile: dict, cols: int, rows: int) -> str:
+    return (f"This image is one tile (row {tile['row'] + 1} of {rows}, column {tile['col'] + 1} of "
+            f"{cols}) cut from a larger drawing sheet. Report only what is visible in THIS image, "
+            "with boxes in this image's pixels. A feature cut by the image edge: box the visible "
+            "part. Ignore a title block that is only partly visible.")
+
+
+def _read_tiled(img, info: dict, provider: str, model: str, pass_names: list,
+                parallel: bool = None) -> dict:
+    """Overview (whole sheet, downscaled) + full-resolution tiles -> one result."""
+    W, H = img.size
+    tiles, cols, rows = tile_grid(W, H)
+    jobs = [("overview", prepare_pil(img, **info), None)]
+    for t in tiles:
+        jobs.append((t["name"], prepare_pil(img.crop(tuple(t["box"]))), _tile_context(t, cols, rows)))
+
+    def run(job):
+        name, prepared, context = job
+        return _read_prepared(prepared, provider, model, pass_names, parallel=parallel, context=context)
+
+    if provider == "anthropic":
+        with ThreadPoolExecutor(max_workers=TILE_WORKERS) as pool:
+            results = list(pool.map(run, jobs))
+    else:
+        results = []
+        for job in jobs:
+            r = run(job)
+            results.append(r)
+            if r.get("error_type") == "daily_limit":
+                results += [dict(r, error="Skipped: daily limit already reached")
+                            for _ in jobs[len(results):]]
+                break
+
+    overview, tile_results = results[0], results[1:]
+    per_pass = []
+    for (name, _p, _c), r in zip(jobs, results):
+        for p in r.get("per_pass") or [{"pass": "?", "success": False, "features": [], "instances": {},
+                                        "counts": {}, "usage": {}, "error": r.get("error"),
+                                        "error_type": r.get("error_type")}]:
+            per_pass.append({**p, "pass": f"{name}/{p['pass']}"})
+    tiling = {"tiles": len(tiles), "grid": [cols, rows], "tile_px": tiles[0]["box"][2] - tiles[0]["box"][0],
+              "overlap_px": TILE_OVERLAP_PX, "boxes": [t["box"] for t in tiles],
+              "succeeded": sum(1 for r in tile_results if r["success"])}
+
+    ok = [(name, r) for (name, _p, _c), r in zip(jobs, results) if r["success"]]
+    if not ok:
+        return _failure(results[0].get("error", "All tiles failed."), per_pass=per_pass,
+                        error_type=results[0].get("error_type"), provider=provider, model=model,
+                        image_info={"tiling": tiling, "box_frame": [W, H]})
+
+    features, rejected, agreement, evidence = [], [], {}, {}
+    for name, r in ok:
+        for f in r["features"]:
+            if f not in features:
+                features.append(f)
+            agreement[f] = max(agreement.get(f, 0), (r.get("sample_agreement") or {}).get(f, 0))
+            for ev in (r.get("evidence") or {}).get(f, []):
+                lst = evidence.setdefault(f, [])
+                if len(lst) < 3:
+                    lst.append(f"{name} · {ev}")
+        for f in r.get("rejected_features", []):
+            if f not in rejected:
+                rejected.append(f)
+
+    kept = {}
+    for idx, (t, r) in enumerate(zip(tiles, tile_results)):
+        if not r["success"]:
+            continue
+        ox, oy, ex, ey = t["box"]
+        lo_x, lo_y, hi_x, hi_y = t["core"]
+        e = 3   # px: a box this close to an inner tile edge is a cut-off piece
+        for f, insts in (r.get("instances") or {}).items():
+            for inst in insts:
+                b = inst["box"]
+                box = [b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy]
+                cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+                in_core = lo_x <= cx <= hi_x and lo_y <= cy <= hi_y
+                # pieces cut by an inner edge are always kept: they join the
+                # neighbouring tile's piece (or whole box) in merge_tile_fragments
+                cut = ((ox > 0 and box[0] <= ox + e) or (ex < W and box[2] >= ex - e)
+                       or (oy > 0 and box[1] <= oy + e) or (ey < H and box[3] >= ey - e))
+                if in_core or cut:
+                    kept.setdefault(f, []).append((box, inst.get("passes", 1), idx))
+    instances = merge_tile_fragments(kept)
+    for f in instances:
+        if f not in features:
+            features.append(f)
+
+    base = overview if overview["success"] else ok[0][1]
+    title = dict(base.get("title_block") or {})
+    if not title.get("material") or not title.get("tolerance"):
+        for _n, r in ok:
+            tb = r.get("title_block") or {}
+            for k in ("material", "tolerance", "material_raw", "tolerance_raw"):
+                if not title.get(k) and tb.get(k):
+                    title[k] = tb[k]
+    warnings = list(base.get("warnings") or [])
+    for (name, _p, _c), r in zip(jobs, results):
+        if not r["success"]:
+            warnings.append(f"The {name} read failed ({r.get('error', 'unknown error')}); "
+                            "features in that part of the sheet may be missing.")
+    n_ok = min(r.get("passes_succeeded", 0) for _n, r in ok)
+    image_info = {**(overview.get("image_info") or {}), "tiling": tiling, "box_frame": [W, H],
+                  "original_width": W, "original_height": H}
+    return {
+        "success": True,
+        "features": features,
+        "rejected_features": rejected,
+        "sample_agreement": agreement,
+        "unanimous_features": [f for f in features if agreement.get(f, 0) >= n_ok],
+        "partial_features": [f for f in features if agreement.get(f, 0) < n_ok],
+        "evidence": evidence,
+        "part_type": base.get("part_type"),
+        "title_block": title,
+        "dimensions": base.get("dimensions") or {k: None for k in DIMENSION_RANGES},
+        "warnings": warnings,
+        "confidence": base.get("confidence"),
+        "model_confidence": base.get("model_confidence"),
+        "notes": base.get("notes", ""),
+        "passes_succeeded": n_ok,
+        "instances": instances,
+        "counts": instance_counts(instances),
+        "overview_counts": overview.get("counts", {}) if overview["success"] else {},
+        "provider": provider,
+        "model": model,
+        "raw_response": base.get("raw_response", ""),
+        "consensus_mode": "union",
+        "tiled": True,
+        "passes_requested": len(pass_names),
+        "per_pass": per_pass,
+        "image_info": image_info,
+        "cached": False,
+    }
+
+
+def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
+                                passes: list = None, parallel: bool = None,
+                                use_cache: bool = True, provider: str = None,
+                                tiling: str = None) -> dict:
+    """
+    Main entry point. Drawing (PNG / JPG / PDF bytes) leke features, title
+    block aur dimensions extract karta hai.
+
+    passes   : default per provider (default_passes): Groq ["geometry",
+               "annotation"], Claude ["annotation"].
+    parallel : passes ek saath chalao (default PARALLEL_PASSES; Claude: yes).
+    use_cache: same image + same passes + same model -> cached result.
+    provider : "groq" / "anthropic" (default VLM_PROVIDER).
+    tiling   : "auto" / "on" / "off" (default TILING). Tiled: an overview of
+               the whole sheet + full-resolution tiles (see _read_tiled).
+
+    Returns (success case):
+        {
+            "success": True,
+            "features": [...],             # validated, union across passes
+            "rejected_features": [...],    # out-of-vocabulary terms (dropped)
+            "confidence": "high/medium/low",   # agreement-based (1 pass: the model's own)
+            "model_confidence": "...",     # best self-reported by the model
+            "sample_agreement": {feature: passes_seen},
+            "unanimous_features": [...],   # seen in every successful pass
+            "partial_features": [...],     # seen in only some -> user verifies
+            "evidence": {feature: ["geometry: 4x circles in top view", ...]},
+            "part_type": "rotational/prismatic/uncertain/None",
+            "title_block": {"material": "Steel"/None, "tolerance": "0.02mm"/None,
+                            "material_raw": ..., "tolerance_raw": ...},
+            "dimensions": {"diameter_mm": ..., "length_mm": ..., "width_mm": ..., "depth_mm": ...},
+            "instances": {"Hole": [{"box": [x0, y0, x1, y1], "passes": 2}, ...], ...},
+                                           # boxes in image_info["box_frame"] pixels
+            "counts": {"Hole": 4, ...},    # merged instances per counted feature
+            "warnings": [...],             # consistency / preparation notes
+            "per_pass": [{"pass", "success", "features", "instances", "counts", "usage"}, ...],
+            "provider": "groq/anthropic", "model": "...",
+            "image_info": {...},           # what was sent; "tiling" when tiled
+            "passes_requested": int, "passes_succeeded": int, "tiled": bool (tiled only),
+            "consensus_mode": "union", "cached": bool, "notes": "...", "raw_response": "...",
+        }
+    """
+    provider = (provider or VLM_PROVIDER).strip().lower()
+    if provider not in PROVIDERS:
+        return _failure(f"Unknown VLM provider '{provider}' — use one of {', '.join(PROVIDERS)}.")
+    if provider == "groq" and client is None:
+        return _failure("GROQ_API_KEY not configured.")
+    model = ANTHROPIC_VISION_MODEL if provider == "anthropic" else VISION_MODEL
+
+    pass_names = list(passes or default_passes(provider))
+    unknown = [p for p in pass_names if p not in PASS_FOCUS]
+    if unknown:
+        return _failure(f"Unknown extraction pass(es): {unknown}")
+    mode = (tiling or TILING or "auto").strip().lower()
+    if mode not in ("auto", "on", "off"):
+        return _failure(f"Unknown tiling mode '{mode}' — use auto, on or off.")
+    may_tile = mode == "on" or (mode == "auto" and provider == "anthropic")
+
+    try:
+        img, info = load_image(image_bytes, image_format, pdf_dpi=TILE_PDF_DPI if may_tile else None)
+        long_side = max(img.size)
+        tiled = may_tile and (long_side > TILE_SIZE_PX if mode == "on" else long_side >= TILE_MIN_SIDE_PX)
+        if not tiled and may_tile and info["from_pdf"]:
+            img, info = load_image(image_bytes, image_format)    # usual rendering
+        prepared = None if tiled else prepare_pil(img, **info)
+    except ImagePreparationError as e:
+        return _failure(str(e))
+
+    effort = ANTHROPIC_EFFORT if provider == "anthropic" else REASONING_EFFORT
+    if tiled:
+        key = (hashlib.sha256(image_bytes).hexdigest(), PROMPT_VERSION, provider, model, effort,
+               tuple(pass_names), "tiled", TILE_SIZE_PX, TILE_OVERLAP_PX)
+    else:
+        key = (hashlib.sha256(prepared["bytes"]).hexdigest(), PROMPT_VERSION, provider, model,
+               effort, tuple(pass_names))
+    if use_cache and key in _CACHE:
+        _CACHE.move_to_end(key)
+        cached = copy.deepcopy(_CACHE[key])
+        cached["cached"] = True
+        return cached
+
+    if tiled:
+        result = _read_tiled(img, info, provider, model, pass_names, parallel=parallel)
+    else:
+        result = _read_prepared(prepared, provider, model, pass_names, parallel=parallel)
+
     # Cache only complete results: if a pass failed (rate / daily limit, API
     # error) the next attempt must call the API again, not replay a partial result.
-    if use_cache and all(s["success"] for s in samples):
+    if use_cache and result["success"] and all(p["success"] for p in result.get("per_pass", [])):
         _CACHE[key] = copy.deepcopy(result)
         while len(_CACHE) > CACHE_SIZE:
             _CACHE.popitem(last=False)

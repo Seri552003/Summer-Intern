@@ -207,7 +207,8 @@ def test_claude_request_shape(monkeypatch):
                         image=_png((1753, 1240)))
     assert res["success"] and res["provider"] == "anthropic"
     assert res["model"] == ife.ANTHROPIC_VISION_MODEL == "claude-opus-5-5"
-    assert len(fake.requests) == 2
+    assert len(fake.requests) == 1                     # Claude default: one annotation pass
+    assert res["passes_requested"] == 1 and res["per_pass"][0]["pass"] == "annotation"
     req = fake.requests[0]
     assert req["model"] == "claude-opus-5-5"
     assert req["output_config"] == {"effort": ife.ANTHROPIC_EFFORT}
@@ -268,7 +269,7 @@ def test_claude_passes_run_in_parallel_by_default(monkeypatch):
         calls.append(k.get("max_workers"))
         return real(*a, **k)
     monkeypatch.setattr(ife, "ThreadPoolExecutor", spy)
-    _claude(monkeypatch, _reply([], []), _reply([], []), image=_png())
+    _claude(monkeypatch, _reply([], []), _reply([], []), image=_png(), passes=ife.EXTRACTION_PASSES)
     assert calls == [2]
 
 
@@ -276,7 +277,7 @@ def test_cache_is_per_provider(monkeypatch):
     img = _png()
     r1, _ = _groq(monkeypatch, _reply(["Hole"], []), _reply(["Hole"], []), image=img)
     r2, fake = _claude(monkeypatch, _reply(["Slot"], []), _reply(["Slot"], []), image=img)
-    assert not r2["cached"] and len(fake.requests) == 2 and r2["features"] == ["Slot"]
+    assert not r2["cached"] and len(fake.requests) == 1 and r2["features"] == ["Slot"]
     r3, _ = _claude(monkeypatch, _reply([], []), _reply([], []), image=img)
     assert r3["cached"] and r3["features"] == ["Slot"]
 
@@ -284,3 +285,22 @@ def test_cache_is_per_provider(monkeypatch):
 def test_unknown_provider_is_rejected():
     res = ife.extract_features_from_image(_png(), "png", provider="openai")
     assert not res["success"] and "Unknown VLM provider" in res["error"]
+
+
+# ── default passes per provider ──────────────────────
+
+def test_default_passes_per_provider(monkeypatch):
+    monkeypatch.delenv("VLM_PASSES", raising=False)
+    assert ife.default_passes("groq") == ["geometry", "annotation"]
+    assert ife.default_passes("anthropic") == ["annotation"]
+    monkeypatch.setenv("VLM_PASSES", "geometry, annotation")
+    assert ife.default_passes("anthropic") == ["geometry", "annotation"]
+
+
+def test_single_pass_confidence_is_the_models_own(monkeypatch):
+    res, _ = _claude(monkeypatch, _reply(["Hole"], []), _reply(["Hole"], []), image=_png())
+    assert res["confidence"] == "high"           # _reply says "high"
+    low = dict(_reply(["Hole"], []), confidence="low")
+    ife.clear_cache()
+    res, _ = _claude(monkeypatch, low, low, image=_png())
+    assert res["confidence"] == "low"

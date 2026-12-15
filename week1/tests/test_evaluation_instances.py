@@ -162,7 +162,7 @@ def test_main_with_claude_writes_its_own_files(labels, tmp_path, monkeypatch):
     monkeypatch.setattr(ife, "ANTHROPIC_EFFORT", ife.ANTHROPIC_EFFORT)
     seen = []
 
-    def fake(data, fmt, use_cache=True, provider=None):
+    def fake(data, fmt, use_cache=True, provider=None, passes=None, tiling=None):
         seen.append((provider, ife.ANTHROPIC_VISION_MODEL, ife.ANTHROPIC_EFFORT))
         return _result(labels["boss_with_spotface.png"],
                        usage={"input_tokens": 1000, "output_tokens": 100})
@@ -186,7 +186,7 @@ def test_resume_requires_same_provider(labels, tmp_path, monkeypatch):
                                "records": [{"image": name, "result": _result(labels[name])}]}))
     ran = []
     monkeypatch.setattr(ife, "extract_features_from_image",
-                        lambda d, f, use_cache=True, provider=None: ran.append(1) or _result(labels[name]))
+                        lambda d, f, use_cache=True, provider=None, passes=None, tiling=None: ran.append(1) or _result(labels[name]))
     ev.main(["--provider", "anthropic", "--resume", "--limit", "1", "--out", str(out),
              "--report", str(rep), "--labels", LABELS_PATH])
     assert ran == [1]                               # different provider: nothing kept
@@ -212,3 +212,50 @@ def test_real_extractor_counts_with_fake_model(labels, monkeypatch):
         inst = s[mode]["instances"]
         assert inst["count_accuracy"] == 1.0 and inst["loc"]["f1"] == 1.0, mode
         assert inst["mean_iou"] == 1.0, mode
+
+
+# ── hand-labelled real drawings (counts only) ────────
+
+def test_counts_only_label_scores_counts_not_boxes():
+    label = {"features": ["Hole", "Slot"], "counts": {"Hole": 4, "Slot": 2}}
+    pred = {"Hole": [[0, 0, 10, 10]] * 4, "Slot": [[0, 0, 30, 5]]}
+    s = ev.score_instances(pred, label)
+    assert s["per_feature"]["Hole"] == {"true": 4, "pred": 4, "matched": None, "ious": []}
+    assert s["per_feature"]["Slot"]["true"] == 2 and not s["counts_exact"]
+    rec = {"image": "scan.jpg", "result": {"success": True, "features": ["Hole", "Slot"],
+                                          "instances": {f: [{"box": b} for b in bs] for f, bs in pred.items()},
+                                          "per_pass": [{"pass": "annotation", "success": True,
+                                                        "features": ["Hole", "Slot"]}]}}
+    summary = ev.aggregate([rec], {"scan.jpg": label})
+    inst = summary["union"]["instances"]
+    assert inst["count_accuracy"] == 0.5 and inst["loc"] is None and inst["mean_iou"] is None
+    assert summary["union"]["recall"] == 1.0
+    assert summary["geometry"]["drawings"] == 0                 # single-pass run: mode not available
+    assert summary["title_block"]["material_labelled"] == 0
+    report = ev.render_report(summary, [rec], {"scan.jpg": label}, "m")
+    assert "| union | 50.0% | 0.50 | 0.0% | — | — | — | — | — |" in report
+    assert "| geometry |" not in report and "Title block" not in report
+
+
+def test_example_real_labels_are_valid():
+    from feature_vocab import is_valid_feature
+    with open(os.path.join(ROOT, "real_drawings", "labels.example.json")) as f:
+        example = json.load(f)
+    for lab in example.values():
+        names = lab["features"] + lab.get("acceptable", []) + [n for v in lab.get("equivalent", {}).values() for n in v]
+        assert all(is_valid_feature(n) for n in names)
+        assert set(lab.get("counts", {})) <= {"Hole", "Counterbore", "Countersink", "Slot", "Pocket", "Keyway", "Boss"}
+
+
+def test_standard_run_sends_both_passes_and_tiling_flag(labels, tmp_path, monkeypatch):
+    ife = pytest.importorskip("image_feature_extractor")
+    monkeypatch.setattr(ev, "ROOT", str(tmp_path))
+    seen = []
+
+    def fake(data, fmt, use_cache=True, provider=None, passes=None, tiling=None):
+        seen.append((tuple(passes), tiling))
+        return _result(labels["flange_plate.png"])
+    monkeypatch.setattr(ife, "extract_features_from_image", fake)
+    ev.main(["--provider", "anthropic", "--limit", "1", "--labels", LABELS_PATH])
+    ev.main(["--provider", "anthropic", "--limit", "1", "--tiling", "auto", "--labels", LABELS_PATH])
+    assert seen == [(("geometry", "annotation"), "off"), (("geometry", "annotation"), "auto")]
