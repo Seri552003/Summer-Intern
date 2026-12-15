@@ -209,6 +209,19 @@ python evaluate_extraction.py --provider anthropic --large-sheets
 
 That is 28 requests, about $1 on Claude Opus 5.5 (`--limit 1`: one sheet, about $0.50). The report compares counts and boxes for the two ways of reading, with the tokens and requests used. It also shows a third row, **tiles only**: the same tile reads counted without the overview check, so the effect of the check is visible at no extra cost. It also lists how many tile boxes were left for checking, and how many of them were real features that the counted boxes missed. Results go to `data/vlm_large_sheets_results_anthropic.json` and `data/vlm_large_sheets_report_anthropic.md`. `--rescore` re-scores saved results without API calls and re-merges the saved tile reads with the current rules.
 
+**Result (Claude Opus 5.5, sheet 1: 9 drawings, 23 instances):**
+
+| Method | Requests | Count accuracy | Box precision | Box recall | Mean IoU | Cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| Whole sheet | 1 | 100 % | 100 % | 100 % | 0.81 | $0.06 |
+| Tiled (overview decides what counts) | 13 | **100 %** | **100 %** | 100 % | **0.90** | $0.47 |
+| Tiles only (same reads, no overview check) | — | 40 % | 76.7 % | 100 % | 0.91 | — |
+
+- **Counting from tiles alone over-counts.** The tiles found every instance but added 7 boxes (3 holes, 2 counterbores, 2 keyways): the same features again in a second view that a tile held without the first. With the overview check, all 7 were set aside for checking, and none of them was a real feature the counted boxes had missed.
+- **At this size, tiling sharpens the boxes but does not change the counts.** Sent whole, the sheet is shrunk only 2.3×, and Claude still counted everything correctly. The tiles' boxes fit better (mean IoU 0.81 → 0.90), for about 8× the cost. Tiling should matter more on sheets that are shrunk further (A0, dense layouts), which this test does not cover yet.
+
+Full report: [`data/vlm_large_sheets_report_anthropic.md`](data/vlm_large_sheets_report_anthropic.md).
+
 ### Real Drawings
 
 `real_drawings/` holds the tooling for scans, photos, CAD exports and hand sketches. Copy the drawings into that folder and describe each one in `real_drawings/labels.json`; the format is in [`real_drawings/README.md`](real_drawings/README.md) and [`labels.example.json`](real_drawings/labels.example.json). For real drawings, the counts can be given without boxes, and material and tolerance are optional. Then run:
@@ -569,7 +582,7 @@ All tests run offline: the Groq and Anthropic clients, the vision model and the 
 - Review low-confidence precedence rules for possible promotion to enforced status.
 - Extend the LLM Planner to accept free-text natural-language part descriptions.
 - Label real scans and hand sketches in `real_drawings/` and run the real-drawing evaluation; measure run-to-run stability of single-pass vs. union extraction.
-- Run the large-sheet evaluation and tune the tile size and overlap from its results.
+- Test tiling on larger or denser sheets (A0, shrunk more than 3× when sent whole), where the whole-sheet read should start to miss small features.
 - Let NSGA-II also mutate *which* alternative operation chain a feature uses (e.g. Drilling vs. Drilling+Reaming), not only operation order.
 
 ---
