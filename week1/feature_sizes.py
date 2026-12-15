@@ -75,10 +75,16 @@ def op_dims(feature: str, size: dict, stock: dict) -> dict:
         h = s.get("height", stock.get("depth", 10.0))
         d.update(diameter=dia, length=h, width=dia, depth=h)
         return d
-    if feature in ("Thread", "Internal_Thread", "Step", "Taper", "Knurl"):
+    if feature in ("Thread", "Internal_Thread"):
         d.update({k: s[k] for k in ("diameter", "length") if k in s})
         if "length" in s and "depth" not in s:
             d["depth"] = s["length"]               # a tapped hole is drilled as deep as its thread
+        return d
+    if feature in ("Step", "Taper", "Knurl"):
+        d.update({k: s[k] for k in ("diameter", "length") if k in s})
+        if feature != "Knurl" and "diameter" in s:
+            # turned down from the stock: the cut is radial, (stock Ø - step Ø) / 2
+            d["depth"] = max((stock.get("diameter", 25.0) - s["diameter"]) / 2, 0.5)
         return d
     d.update({k: s[k] for k in ("diameter", "length", "width", "depth") if k in s})
     return d

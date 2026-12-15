@@ -108,3 +108,12 @@ def test_optimiser_scores_routes_with_the_parts_sizes(monkeypatch):
 def test_every_feature_with_sizes_has_operations():
     for f in fs.SIZE_FIELDS:
         assert fs.feature_ops(f), f
+
+
+def test_step_is_turned_down_radially_from_the_stock():
+    """A Ø30 x 55 step on Ø40 stock removes 5 mm of radius, not 55 mm."""
+    stock = {"diameter": 40.0, "length": 150.0, "depth": 20.0, "width": 40.0}
+    job = fs.build_job(["Step"], {"Step": {"diameter": 30.0, "length": 55.0}}, {}, stock)
+    d = job[0]["dims"]
+    assert (d["diameter"], d["length"], d["depth"]) == (30.0, 55.0, 5.0)
+    assert agents._num_passes("Step Turning", d["depth"]) == 2

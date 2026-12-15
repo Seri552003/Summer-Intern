@@ -9,7 +9,7 @@ Department of Mechanical Engineering, IIT Kharagpur · Supervised by Prof. Sankh
 
 ## 📌 Project Status
 
-**Weeks 1–6 Complete** | 272/272 Tests Passing | 200/200 Parts Planned | Interactive UI Live
+**Weeks 1–6 Complete** | 273/273 Tests Passing | 200/200 Parts Planned | Interactive UI Live
 
 | Week   | Module                                                  | Status      |
 | ------ | -------------------------------------------------------- | ----------- |
@@ -539,14 +539,14 @@ python final_report.py
 | Week 1 — Sizes read from callouts (cleaning, merging, tiling, scoring) | 16 | ✅ All Passing |
 | Week 2 — Planner                            | 6     | ✅ All Passing |
 | Week 3 — Multi-Agent Eval                   | 13    | ✅ All Passing |
-| Week 3 — Feature sizes & counts in time / cost / energy | 9 | ✅ All Passing |
+| Week 3 — Feature sizes & counts in time / cost / energy | 10 | ✅ All Passing |
 | Week 4 — NSGA-II & FSM (original)           | 12    | ✅ All Passing |
 | Week 4 — FSM states & NSGA-II evolution     | 13    | ✅ All Passing |
 | Week 5 — Self-Correction                    | 12    | ✅ All Passing |
 | Week 6 — End-to-end 200-part benchmark      | 4     | ✅ All Passing |
 | Week 6 — Dashboard drawing review (upload, PDF, tiles, results page, KPIs, drawing reader) | 10 | ✅ All Passing |
 | Week 6 — Dashboard feature sizes (inputs per feature, prefill from drawing, plan uses them) | 4 | ✅ All Passing |
-| **Total**                                   | **272**| **✅ All Passing** |
+| **Total**                                   | **273**| **✅ All Passing** |
 
 All tests run offline: the Groq and Anthropic clients, the vision model and the LLM planner are replaced by stubs.
 
@@ -562,7 +562,7 @@ All tests run offline: the Groq and Anthropic clients, the vision model and the 
 | Dataset                        | 200 parts across 19 realistic manufacturing archetypes |
 | Optimization objectives        | 3 — Time, Cost, Energy (NSGA-II, 30 generations)     |
 | Pipeline success              | 200 / 200 parts (FSM-accepted + feature-complete)    |
-| Tests                         | 272 / 272 passing                                    |
+| Tests                         | 273 / 273 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq; Claude as an alternative VLM   |
 | VLM feature extraction        | F1 95.0 % (Qwen, 2 passes) / 99.3 % (Claude, 1 pass) on 19 labelled drawings; title block 100 % |
