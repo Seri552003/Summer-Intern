@@ -9,7 +9,7 @@ Department of Mechanical Engineering, IIT Kharagpur · Supervised by Prof. Sankh
 
 ## 📌 Project Status
 
-**Weeks 1–6 Complete** | 233/233 Tests Passing | 200/200 Parts Planned | Interactive UI Live
+**Weeks 1–6 Complete** | 240/240 Tests Passing | 200/200 Parts Planned | Interactive UI Live
 
 | Week   | Module                                                  | Status      |
 | ------ | -------------------------------------------------------- | ----------- |
@@ -122,7 +122,9 @@ The most distinctive user-facing feature of the system: instead of manually sele
    - one **overview** of the whole sheet, for the title block;
    - overlapping **full-resolution tiles** (1600 px, 256 px overlap, at most 24; four requests at a time). Each tile is told where it sits on the sheet.
 
-   Each tile owns a "core": its share of the sheet, with every overlap split at its middle. A box is kept only from the tile whose core holds its centre, so features in an overlap are not counted twice. A feature cut by a tile edge is boxed in pieces by its neighbouring tiles, and the pieces are joined back into one box. `VLM_TILING=on` tiles with either model; `off` never tiles.
+   Each tile owns a "core": its share of the sheet, with every overlap split at its middle. A box is kept only from the tile whose core holds its centre, so features in an overlap are not counted twice. A feature cut by a tile edge is boxed in pieces by its neighbouring tiles, and the pieces are joined back into one box.
+
+   **The overview decides what is counted; the tiles decide where.** A tile can hold only one view of a part, for example a flange's side view, and box its holes there although they are already boxed in the front view on another tile. The first real run showed this (13 holes on the sheet, 16 counted from tiles alone). So each overview instance takes the sharper box of its matching tile instance, or keeps its own if no tile found it. Tile boxes with no overview instance are not counted; the dashboard shows them dotted as "check". `VLM_TILING=on` tiles with either model; `off` never tiles.
 9. **Title block → sidebar:** material is mapped to the 7 system materials (e.g. "EN8" → Steel, "Al 6061" → Aluminum). Tolerance is snapped to the nearest dropdown option (e.g. "±0.008" → 0.01mm). Dimensions are range-checked. All three are pre-filled into the sidebar, where the user can change them.
 10. Detected features are pre-filled into a **confirmation multiselect**. The details panel shows, for each feature, its count, its evidence and (with two passes) how many passes saw it; features seen in only one pass are marked "please verify". The dashboard's **Drawing review** shows the uploaded drawing as soon as it is uploaded (a PDF's first page too). After extraction it adds an outline around every located feature, dashed when only one of two passes found it. It also shows the counts and, for a tiled sheet, dotted lines where the tiles meet.
 11. Results are **cached** by image content, prompt version, provider, model, passes and tiling, so re-extracting the same drawing costs no API calls and gives the same answer. Only results where every pass succeeded are cached.
@@ -205,7 +207,7 @@ cd week1
 python evaluate_extraction.py --provider anthropic --large-sheets
 ```
 
-That is 28 requests, about $1 on Claude Opus 5.5. The report compares features, counts and boxes for the two ways of reading, with the tokens and requests used. Results go to `data/vlm_large_sheets_results_anthropic.json` and `data/vlm_large_sheets_report_anthropic.md`. `--rescore` re-scores saved results without API calls.
+That is 28 requests, about $1 on Claude Opus 5.5 (`--limit 1`: one sheet, about $0.50). The report compares counts and boxes for the two ways of reading, with the tokens and requests used. It also shows a third row, **tiles only**: the same tile reads counted without the overview check, so the effect of the check is visible at no extra cost. It also lists how many tile boxes were left for checking, and how many of them were real features that the counted boxes missed. Results go to `data/vlm_large_sheets_results_anthropic.json` and `data/vlm_large_sheets_report_anthropic.md`. `--rescore` re-scores saved results without API calls and re-merges the saved tile reads with the current rules.
 
 ### Real Drawings
 
@@ -515,7 +517,7 @@ python final_report.py
 | Week 1 — Image preparation & normalization  | 33    | ✅ All Passing |
 | Week 1 — VLM evaluation harness & labels    | 15    | ✅ All Passing |
 | Week 1 — Count & box scoring, per-provider runs, real-drawing labels | 17 | ✅ All Passing |
-| Week 1 — Large-sheet tiling & large-sheet evaluation | 19 | ✅ All Passing |
+| Week 1 — Large-sheet tiling (overview check, second views) & large-sheet evaluation | 25 | ✅ All Passing |
 | Week 1 — Ground-truth counts & boxes        | 7     | ✅ All Passing |
 | Week 2 — Planner                            | 6     | ✅ All Passing |
 | Week 3 — Multi-Agent Eval                   | 13    | ✅ All Passing |
@@ -523,8 +525,8 @@ python final_report.py
 | Week 4 — FSM states & NSGA-II evolution     | 13    | ✅ All Passing |
 | Week 5 — Self-Correction                    | 12    | ✅ All Passing |
 | Week 6 — End-to-end 200-part benchmark      | 4     | ✅ All Passing |
-| Week 6 — Dashboard drawing review (upload, PDF, tiles, KPIs) | 6 | ✅ All Passing |
-| **Total**                                   | **233**| **✅ All Passing** |
+| Week 6 — Dashboard drawing review (upload, PDF, tiles, KPIs) | 7 | ✅ All Passing |
+| **Total**                                   | **240**| **✅ All Passing** |
 
 All tests run offline: the Groq and Anthropic clients, the vision model and the LLM planner are replaced by stubs.
 
@@ -540,7 +542,7 @@ All tests run offline: the Groq and Anthropic clients, the vision model and the 
 | Dataset                        | 200 parts across 19 realistic manufacturing archetypes |
 | Optimization objectives        | 3 — Time, Cost, Energy (NSGA-II, 30 generations)     |
 | Pipeline success              | 200 / 200 parts (FSM-accepted + feature-complete)    |
-| Tests                         | 233 / 233 passing                                    |
+| Tests                         | 240 / 240 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq; Claude as an alternative VLM   |
 | VLM feature extraction        | F1 95.0 % (Qwen, 2 passes) / 99.3 % (Claude, 1 pass) on 19 labelled drawings; title block 100 % |

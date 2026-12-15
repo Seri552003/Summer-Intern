@@ -1173,6 +1173,111 @@ def merge_tile_fragments(kept: dict, gap: float = 4.0) -> dict:
     return {f: v for f, v in out.items() if v}
 
 
+def keep_tile_boxes(W: int, H: int, tiles: list, tile_instances: list) -> dict:
+    """
+    Tile boxes -> sheet pixels, keeping a box only from the tile whose core
+    holds its centre, plus pieces cut by an inner tile edge (they are joined
+    to their neighbours' pieces by merge_tile_fragments).
+    tile_instances[i] = that tile's instances (tile pixels), or None if it failed.
+    """
+    kept = {}
+    for idx, (t, insts_by_feat) in enumerate(zip(tiles, tile_instances)):
+        if insts_by_feat is None:
+            continue
+        ox, oy, ex, ey = t["box"]
+        lo_x, lo_y, hi_x, hi_y = t["core"]
+        e = 3   # px: a box this close to an inner tile edge is a cut-off piece
+        for f, insts in insts_by_feat.items():
+            for inst in insts:
+                b = inst["box"]
+                box = [b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy]
+                cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+                in_core = lo_x <= cx <= hi_x and lo_y <= cy <= hi_y
+                cut = ((ox > 0 and box[0] <= ox + e) or (ex < W and box[2] >= ex - e)
+                       or (oy > 0 and box[1] <= oy + e) or (ey < H and box[3] >= ey - e))
+                if in_core or cut:
+                    kept.setdefault(f, []).append((box, inst.get("passes", 1), idx))
+    return kept
+
+
+def _near(tile_box, overview_box) -> bool:
+    """A tile box and an overview box mark the same feature. The overview is
+    read downscaled, so its boxes are looser: its box is padded first."""
+    if same_instance(tile_box, overview_box):
+        return True
+    pad = 0.25 * max(overview_box[2] - overview_box[0], overview_box[3] - overview_box[1]) + 8
+    cx, cy = (tile_box[0] + tile_box[2]) / 2, (tile_box[1] + tile_box[3]) / 2
+    return (overview_box[0] - pad <= cx <= overview_box[2] + pad
+            and overview_box[1] - pad <= cy <= overview_box[3] + pad)
+
+
+def reconcile_with_overview(tile_inst: dict, overview_inst: dict):
+    """
+    The overview sees the whole sheet, so it boxes each feature once, in the
+    view that shows its true shape. A tile may hold only a part's OTHER view
+    (the side view of a flange, say) and box the same hole there too. So the
+    overview decides WHAT is counted and the tiles decide WHERE: each overview
+    instance takes the box of its matching tile instance (sharper, read at full
+    resolution) or keeps its own. Tile boxes with no overview instance are not
+    counted; they are returned as candidates for the user to check.
+    Returns (instances, candidates).
+    """
+    instances, candidates = {}, {}
+    for feat in sorted(set(tile_inst) | set(overview_inst)):
+        O, T = overview_inst.get(feat, []), tile_inst.get(feat, [])
+        pairs = [(box_iou(t["box"], o["box"]), i, j) for i, o in enumerate(O) for j, t in enumerate(T)
+                 if _near(t["box"], o["box"])]
+        used_o, used_t, match = set(), set(), {}
+        for _iou, i, j in sorted(pairs, key=lambda x: -x[0]):
+            if i not in used_o and j not in used_t:
+                used_o.add(i)
+                used_t.add(j)
+                match[i] = j
+        out = [{"box": T[match[i]]["box"], "passes": max(o.get("passes", 1), T[match[i]].get("passes", 1))}
+               if i in match else dict(o) for i, o in enumerate(O)]
+        extra = [dict(t) for j, t in enumerate(T) if j not in used_t]
+        if out:
+            instances[feat] = out
+        if extra:
+            candidates[feat] = extra
+    return instances, candidates
+
+
+def combine_tiled_instances(W: int, H: int, tiles: list, overview_inst, tile_instances: list):
+    """Tile reads (+ the overview, if it succeeded) -> (instances, candidates)."""
+    tile_inst = merge_tile_fragments(keep_tile_boxes(W, H, tiles, tile_instances))
+    if overview_inst is None:
+        return tile_inst, {}
+    return reconcile_with_overview(tile_inst, overview_inst)
+
+
+def rebuild_tiled_result(result: dict, use_overview: bool = True) -> dict:
+    """
+    Recompute a saved tiled result's instances from its per-pass records (no
+    API calls), e.g. after the merging rules change. use_overview=False gives
+    the tiles-only merge, for comparison.
+    """
+    info = result.get("image_info") or {}
+    W, H = info.get("box_frame") or [info.get("original_width"), info.get("original_height")]
+    tiles, _c, _r = tile_grid(W, H)
+    saved = (info.get("tiling") or {}).get("boxes")
+    if saved and [list(b) for b in saved] != [list(t["box"]) for t in tiles]:
+        raise ValueError("The saved tile grid differs from the current settings (TILE_SIZE_PX / "
+                         "TILE_OVERLAP_PX); re-run the extraction instead.")
+    readings = {}
+    for p in result.get("per_pass") or []:
+        name = p["pass"].rsplit("/", 1)[0]
+        readings.setdefault(name, []).append(p)
+
+    def merged(name):
+        ok = [p.get("instances") or {} for p in readings.get(name, []) if p.get("success")]
+        return merge_instances(ok) if ok else None
+    overview = merged("overview") if use_overview else None
+    instances, candidates = combine_tiled_instances(W, H, tiles, overview, [merged(t["name"]) for t in tiles])
+    return {**result, "instances": instances, "counts": instance_counts(instances),
+            "tile_candidates": candidates}
+
+
 def _tile_context(tile: dict, cols: int, rows: int) -> str:
     return (f"This image is one tile (row {tile['row'] + 1} of {rows}, column {tile['col'] + 1} of "
             f"{cols}) cut from a larger drawing sheet. Report only what is visible in THIS image, "
@@ -1237,26 +1342,9 @@ def _read_tiled(img, info: dict, provider: str, model: str, pass_names: list,
             if f not in rejected:
                 rejected.append(f)
 
-    kept = {}
-    for idx, (t, r) in enumerate(zip(tiles, tile_results)):
-        if not r["success"]:
-            continue
-        ox, oy, ex, ey = t["box"]
-        lo_x, lo_y, hi_x, hi_y = t["core"]
-        e = 3   # px: a box this close to an inner tile edge is a cut-off piece
-        for f, insts in (r.get("instances") or {}).items():
-            for inst in insts:
-                b = inst["box"]
-                box = [b[0] + ox, b[1] + oy, b[2] + ox, b[3] + oy]
-                cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-                in_core = lo_x <= cx <= hi_x and lo_y <= cy <= hi_y
-                # pieces cut by an inner edge are always kept: they join the
-                # neighbouring tile's piece (or whole box) in merge_tile_fragments
-                cut = ((ox > 0 and box[0] <= ox + e) or (ex < W and box[2] >= ex - e)
-                       or (oy > 0 and box[1] <= oy + e) or (ey < H and box[3] >= ey - e))
-                if in_core or cut:
-                    kept.setdefault(f, []).append((box, inst.get("passes", 1), idx))
-    instances = merge_tile_fragments(kept)
+    instances, candidates = combine_tiled_instances(
+        W, H, tiles, overview.get("instances") or {} if overview["success"] else None,
+        [(r.get("instances") or {}) if r["success"] else None for r in tile_results])
     for f in instances:
         if f not in features:
             features.append(f)
@@ -1270,6 +1358,9 @@ def _read_tiled(img, info: dict, provider: str, model: str, pass_names: list,
                 if not title.get(k) and tb.get(k):
                     title[k] = tb[k]
     warnings = list(base.get("warnings") or [])
+    if not overview["success"]:
+        warnings.append("The overview read failed, so the counts come from the tiles alone; a feature "
+                        "drawn in two views may be counted twice.")
     for (name, _p, _c), r in zip(jobs, results):
         if not r["success"]:
             warnings.append(f"The {name} read failed ({r.get('error', 'unknown error')}); "
@@ -1296,6 +1387,7 @@ def _read_tiled(img, info: dict, provider: str, model: str, pass_names: list,
         "instances": instances,
         "counts": instance_counts(instances),
         "overview_counts": overview.get("counts", {}) if overview["success"] else {},
+        "tile_candidates": candidates,
         "provider": provider,
         "model": model,
         "raw_response": base.get("raw_response", ""),

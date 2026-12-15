@@ -162,3 +162,18 @@ def test_kpi_row_reports_both_models(app):
     assert f"Qwen 3.8 27B {max(qwen[m]['f1'] for m in ('geometry', 'annotation', 'union')) * 100:.1f}%" in html
     loc = claude["annotation"]["instances"]["loc"]
     assert f"{loc['tp']}/{loc['tp'] + loc['fn']}" in html
+
+
+def test_tile_candidates_are_drawn_but_not_counted(app):
+    at, fake, _calls = app
+    res = _fake_result("flange_plate.png", tiled=True, size=(5259, 3720))
+    res["tile_candidates"] = {"Hole": [{"box": [3000, 3000, 3040, 3040], "passes": 1}]}
+    fake.result = res
+    at.file_uploader[0].set_value(("sheet.png", _blank_png(5259, 3720), "image/png")).run()
+    _extract(at)
+    rows = {r["Feature"]: r for r in at.dataframe[0].value.to_dict("records")}
+    assert rows["Hole"]["Count"] == len(LABELS["flange_plate.png"]["instances"]["Hole"])
+    assert rows["Hole"]["To check"] == 1
+    assert "1 dotted box: found in a tile but not on the overview" in _captions(at)
+    names = [t.get("name") for t in json.loads(at.get("plotly_chart")[0].proto.spec)["data"]]
+    assert "Hole · check (1)" in names

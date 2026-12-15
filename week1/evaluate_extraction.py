@@ -533,16 +533,44 @@ def run_large_sheets(sheets: list, extract_fn, log=print) -> list:
     return records
 
 
+def _tiles_only(result: dict) -> dict:
+    """The tiled read merged WITHOUT the overview check (the earlier rule), for comparison."""
+    import image_feature_extractor as ife
+    if not (result or {}).get("success") or not result.get("tiled"):
+        return result
+    return ife.rebuild_tiled_result(result, use_overview=False)
+
+
+def candidate_stats(records: list, labels: dict) -> dict:
+    """Tile boxes left uncounted by the overview check: how many, and how many
+    sit on a true instance that the counted boxes missed (real finds)."""
+    total = real = 0
+    for r in records:
+        res = r.get("tiled") or {}
+        if not res.get("success"):
+            continue
+        true = labels[r["sheet"]].get("instances") or {}
+        for f, cands in (res.get("tile_candidates") or {}).items():
+            total += len(cands)
+            insts = true.get(f, [])
+            hit = {j for _i, j, _u in match_instances([i["box"] for i in res["instances"].get(f, [])], insts)}
+            missed = [inst for j, inst in enumerate(insts) if j not in hit]
+            real += len(match_instances([c["box"] for c in cands], missed))
+    return {"boxes": total, "on_missed_instances": real}
+
+
 def aggregate_large_sheets(records: list, sheets: list) -> dict:
     labels = {sh["name"]: sh["label"] for sh in sheets}
     out = {}
-    for method, _t in LARGE_METHODS:
-        recs = [{"image": r["sheet"], "result": r[method]} for r in records
+    views = [(m, m, lambda res: res) for m, _t in LARGE_METHODS] + [("tiles_only", "tiled", _tiles_only)]
+    for name, method, view in views:
+        recs = [{"image": r["sheet"], "result": view(r[method])} for r in records
                 if (r.get(method) or {}).get("success")]
         s = aggregate_instances(recs, labels, "union")
         s["usage"] = usage_totals(recs)
         s["requests"] = sum(len(r["result"].get("per_pass", [])) for r in recs)
-        out[method] = s
+        out[name] = s
+    out["tiled"]["candidates"] = candidate_stats(records, labels)
     return out
 
 
@@ -553,20 +581,34 @@ def render_large_report(summary: dict, records: list, sheets: list, model: str) 
              f"Model: `{model}` · {len(records)} sheet(s) of {LARGE_SHEET_GRID[0]} x {LARGE_SHEET_GRID[1]} "
              f"labelled drawings at full size ({first[0]} x {first[1]} px each).", "",
              "*Whole*: the sheet is sent as one image (downscaled to fit). *Tiled*: an overview plus "
-             "overlapping full-resolution tiles; boxes are mapped back to the sheet.", "",
+             "overlapping full-resolution tiles; the overview decides what is counted and each tile "
+             "box sharpens its overview box. *Tiles only*: the same reads, counted from the tiles "
+             "alone (no extra requests); a tile that holds only a part's second view counts its "
+             "features again.", "",
              "| Method | Requests | Count accuracy | Count MAE | Box precision | Box recall | Box F1 | "
              "Mean IoU | Tokens (in / out) | Est. cost |",
              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
-    for method, _t in LARGE_METHODS:
+    for method in [m for m, _t in LARGE_METHODS] + ["tiles_only"]:
         s = summary.get(method) or {}
+        label = method.replace("_", " ")
         if not s.get("drawings"):
-            lines.append(f"| {method} | — | not run | | | | | | | |")
+            lines.append(f"| {label} | — | not run | | | | | | | |")
             continue
         cost = estimate_cost(s["usage"], model)
-        lines.append(f"| {method} | {s['requests']} | {s['count_accuracy']:.1%} | {s['count_mae']:.2f} | "
+        if method == "tiles_only":
+            lines.append(f"| {label} | (same) | {s['count_accuracy']:.1%} | {s['count_mae']:.2f} | "
+                         f"{s['loc']['precision']:.1%} | {s['loc']['recall']:.1%} | {s['loc']['f1']:.1%} | "
+                         f"{s['mean_iou']:.2f} | (same) | (same) |")
+            continue
+        lines.append(f"| {label} | {s['requests']} | {s['count_accuracy']:.1%} | {s['count_mae']:.2f} | "
                      f"{s['loc']['precision']:.1%} | {s['loc']['recall']:.1%} | {s['loc']['f1']:.1%} | "
                      f"{s['mean_iou']:.2f} | {s['usage']['input_tokens']:,} / {s['usage']['output_tokens']:,} | "
                      + (f"${cost:.2f}" if cost is not None else "—") + " |")
+    cand = (summary.get("tiled") or {}).get("candidates")
+    if cand and cand["boxes"]:
+        lines += ["", f"Tile boxes not confirmed by the overview (not counted; shown on the dashboard "
+                      f"for checking): {cand['boxes']}, of which {cand['on_missed_instances']} on a true "
+                      "instance the counted boxes missed."]
     lines += ["", "| Sheet | True counts | Whole sheet | Tiled |", "| --- | --- | --- | --- |"]
     for r in records:
         true = lab[r["sheet"]]["label"]["counts"]
@@ -597,6 +639,10 @@ def main_large_sheets(args, ife, provider: str, model: str, labels: dict, out_pa
         with open(out_path) as f:
             saved = json.load(f)
         records, model = saved["records"], saved.get("model", model)
+        # re-merge saved tile reads with the current rules (no API calls)
+        for r in records:
+            if (r.get("tiled") or {}).get("success") and r["tiled"].get("tiled"):
+                r["tiled"] = ife.rebuild_tiled_result(r["tiled"])
     else:
         if provider == "groq" and ife.client is None:
             sys.exit("GROQ_API_KEY is not set — the evaluation calls the real vision model.")

@@ -272,3 +272,119 @@ def test_large_sheets_cli(monkeypatch, sheets, tmp_path):
     ev.main(["--provider", "anthropic", "--large-sheets", "--limit", "1", "--labels", LABELS_PATH])
     assert calls == [("anthropic", ("annotation",), "off"), ("anthropic", ("annotation",), "on")]
     assert (tmp_path / "data" / "vlm_large_sheets_report_anthropic.md").exists()
+
+
+# ── second views: what the first real run showed ─────
+# On the first Claude run, tiles that held only a part's side view boxed its
+# holes there too (whole sheet: 13 holes, tiles alone: 16). This reader does
+# the same: the overview boxes each instance once (first view), a tile boxes
+# every view of it that the tile shows.
+
+class SecondViewReader(PerfectReader):
+    def __init__(self, sheet_size, label):
+        super().__init__(sheet_size, _truth(label))
+        self.all_views = [(f, b) for f, insts in label["instances"].items() for inst in insts
+                          for b in inst["boxes"]]
+
+    def _create(self, **kw):
+        if re.search(r"row \d+ of \d+", kw["messages"][0]["content"][1]["text"]):
+            first, self.truth = self.truth, self.all_views
+            try:
+                return super()._create(**kw)
+            finally:
+                self.truth = first
+        return super()._create(**kw)
+
+
+def _second_view_sheet(monkeypatch, sheet):
+    fake = SecondViewReader(sheet["label"]["image_size"], sheet["label"])
+    monkeypatch.setattr(ife, "anthropic_client", fake)
+    return ife.extract_features_from_image(sheet["bytes"], "png", provider="anthropic", use_cache=False)
+
+
+def _n(instances):
+    return sum(len(v) for v in instances.values())
+
+
+def test_second_views_in_tiles_are_not_counted(monkeypatch, sheets):
+    sheet = sheets[0]
+    res = _second_view_sheet(monkeypatch, sheet)
+    assert res["counts"] == sheet["label"]["counts"]               # the overview decides what counts
+    tiles_only = ife.rebuild_tiled_result(res, use_overview=False)
+    assert _n(tiles_only["instances"]) > _n(res["instances"])     # the bug, reproduced
+    assert tiles_only["counts"]["Hole"] > sheet["label"]["counts"]["Hole"]
+    extra = _n(tiles_only["instances"]) - _n(res["instances"])
+    assert _n(res["tile_candidates"]) == extra                      # kept for checking, not counted
+    # every counted box is the tile's full-resolution box of a true instance
+    s = ev.score_instances({f: [i["box"] for i in v] for f, v in res["instances"].items()}, sheet["label"])
+    assert all(r["true"] == r["pred"] == r["matched"] for r in s["per_feature"].values())
+
+
+def test_tile_box_replaces_the_looser_overview_box():
+    overview = {"Hole": [{"box": [96, 96, 152, 150], "passes": 1}]}      # downscaled read: loose
+    tile = {"Hole": [{"box": [100, 100, 140, 140], "passes": 1},        # same hole, sharp
+                     {"box": [900, 100, 940, 140], "passes": 1}]}       # its second view
+    inst, cand = ife.reconcile_with_overview(tile, overview)
+    assert inst == {"Hole": [{"box": [100, 100, 140, 140], "passes": 1}]}
+    assert cand == {"Hole": [{"box": [900, 100, 940, 140], "passes": 1}]}
+    inst, cand = ife.reconcile_with_overview({}, overview)                # tiles missed it
+    assert inst == overview and cand == {}
+
+
+def test_rebuild_reproduces_the_live_merge(monkeypatch, sheets):
+    res = _second_view_sheet(monkeypatch, sheets[1])
+    again = ife.rebuild_tiled_result(json.loads(json.dumps(res)))       # as saved to JSON
+    assert again["instances"] == res["instances"] and again["tile_candidates"] == res["tile_candidates"]
+
+
+def test_rebuild_refuses_a_different_tile_grid(monkeypatch, sheets):
+    res = _second_view_sheet(monkeypatch, sheets[0])
+    monkeypatch.setattr(ife, "TILE_SIZE_PX", 2000)
+    monkeypatch.setattr(ife.tile_grid, "__defaults__", (2000, ife.TILE_OVERLAP_PX, ife.MAX_TILES))
+    with pytest.raises(ValueError, match="tile grid"):
+        ife.rebuild_tiled_result(res)
+
+
+def test_large_sheet_report_compares_tiles_only(monkeypatch, sheets, tmp_path):
+    def extract(png, tiling):
+        sheet = next(sh for sh in sheets if sh["bytes"] == png)
+        monkeypatch.setattr(ife, "anthropic_client",
+                            SecondViewReader(sheet["label"]["image_size"], sheet["label"]))
+        return ife.extract_features_from_image(png, "png", provider="anthropic", tiling=tiling,
+                                               use_cache=False)
+    records = ev.run_large_sheets(sheets[:1], extract, log=lambda m: None)
+    summary = ev.aggregate_large_sheets(records, sheets[:1])
+    assert summary["tiled"]["count_accuracy"] == 1.0
+    assert summary["tiles_only"]["count_accuracy"] < 1.0
+    assert summary["tiles_only"]["usage"] == summary["tiled"]["usage"]       # no extra requests
+    assert summary["tiled"]["candidates"]["boxes"] > 0
+    assert summary["tiled"]["candidates"]["on_missed_instances"] == 0      # all second views
+    report = ev.render_large_report(summary, records, sheets[:1], "claude-opus-5-5")
+    assert "| tiled | 13 | 100.0% |" in report
+    assert "| tiles only | (same) |" in report
+    assert "Tile boxes not confirmed by the overview" in report
+
+
+def test_rescore_re_merges_saved_tile_reads(monkeypatch, sheets, tmp_path):
+    """A run saved with the old merge (tiles only) is re-merged by --rescore."""
+    def extract(png, tiling):
+        sheet = next(sh for sh in sheets if sh["bytes"] == png)
+        monkeypatch.setattr(ife, "anthropic_client",
+                            SecondViewReader(sheet["label"]["image_size"], sheet["label"]))
+        res = ife.extract_features_from_image(png, "png", provider="anthropic", tiling=tiling,
+                                              use_cache=False)
+        if res.get("tiled"):                                            # as the old code saved it
+            old = ife.rebuild_tiled_result(res, use_overview=False)
+            old.pop("tile_candidates")
+            return old
+        return res
+    records = ev.run_large_sheets(sheets[:1], extract, log=lambda m: None)
+    out = tmp_path / "large.json"
+    out.write_text(json.dumps({"provider": "anthropic", "model": "claude-opus-5-5", "records": records}))
+    assert records[0]["tiled"]["counts"] != sheets[0]["label"]["counts"]
+    args = SimpleNamespace(images=IMAGES, limit=1, rescore=True)
+    ev.main_large_sheets(args, ife, "anthropic", "claude-opus-5-5", json.load(open(LABELS_PATH)),
+                         str(out), str(tmp_path / "large.md"))
+    saved = json.loads(out.read_text())
+    assert saved["records"][0]["tiled"]["counts"] == sheets[0]["label"]["counts"]
+    assert saved["summary"]["tiled"]["count_accuracy"] == 1.0

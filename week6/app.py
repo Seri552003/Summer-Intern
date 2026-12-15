@@ -571,10 +571,11 @@ def make_pareto_charts(data_list, best_route_name, key_prefix):
     return True
 
 
-def make_drawing_overlay(image, instances, orig_size, n_passes, tile_lines=None):
+def make_drawing_overlay(image, instances, orig_size, n_passes, tile_lines=None, candidates=None):
     """The drawing with one box per located feature instance. image: PIL image
     of the drawing; boxes are in orig_size pixels. tile_lines: (xs, ys) where
-    the tiles of a tiled read meet, drawn as dotted guides."""
+    the tiles of a tiled read meet, drawn as dotted guides. candidates: boxes a
+    tile found but the overview did not (not counted), drawn dotted."""
     W, H = orig_size
     shown = image.copy()
     shown.thumbnail((1400, 1400))          # display copy; axes stay in original pixels
@@ -621,6 +622,16 @@ def make_drawing_overlay(image, instances, orig_size, n_passes, tile_lines=None)
         labels[pos][0].append(lx)
         labels[pos][1].append(ly)
         labels[pos][2].append(f"{INSTANCE_ABBR[feat]}{k}")
+    for feat in INSTANCE_FEATURES:
+        for k, inst in enumerate((candidates or {}).get(feat, []), start=1):
+            x0, y0, x1, y1 = inst["box"]
+            fig.add_trace(go.Scatter(
+                x=[x0, x1, x1, x0, x0], y=[y0, y0, y1, y1, y0], mode="lines",
+                line=dict(color=INSTANCE_COLORS[feat], width=1.5, dash="dot"),
+                name=f"{feat} · check ({len(candidates[feat])})", legendgroup=f"{feat}_check",
+                showlegend=k == 1, legendrank=100 + INSTANCE_FEATURES.index(feat),
+                hovertemplate=(f"<b>{feat}?</b><br>found in a tile, not on the overview · not counted<br>"
+                               "often the same feature in a second view — check<extra></extra>")))
     for pos, (lx, ly, lt) in labels.items():
         if lt:
             fig.add_trace(go.Scatter(x=lx, y=ly, mode="text", text=lt,
@@ -628,7 +639,7 @@ def make_drawing_overlay(image, instances, orig_size, n_passes, tile_lines=None)
                                      textfont=dict(color=INK, size=10), hoverinfo="skip", showlegend=False))
     fig.update_xaxes(range=[0, W], visible=False, constrain="domain")
     fig.update_yaxes(range=[H, 0], visible=False, scaleanchor="x", scaleratio=1, constrain="domain")
-    top = 36 if items else 0
+    top = 36 if items or candidates else 0
     fig.update_layout(height=int(min(620, max(320, 700 * H / W))) + top,       # follow the sheet's aspect
                       margin=dict(l=0, r=0, t=top, b=0), plot_bgcolor="white",
                       legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
@@ -677,6 +688,8 @@ def render_drawing_review(info, upload, key):
     sx, sy = w / fw, h / fh
     scaled = {f: [{**i, "box": [i["box"][0] * sx, i["box"][1] * sy, i["box"][2] * sx, i["box"][3] * sy]}
                   for i in insts] for f, insts in instances.items()}
+    cands = {f: [{**i, "box": [i["box"][0] * sx, i["box"][1] * sy, i["box"][2] * sx, i["box"][3] * sy]}
+                 for i in insts] for f, insts in ((info or {}).get("tile_candidates") or {}).items()} if read else {}
     tiling = img_info.get("tiling")
     lines = None
     if tiling:
@@ -686,7 +699,7 @@ def render_drawing_review(info, upload, key):
 
     col_fig, col_tab = st.columns([2.3, 1])
     with col_fig:
-        show_chart(make_drawing_overlay(image, scaled, (w, h), n_passes, lines), key=f"overlay_{key}")
+        show_chart(make_drawing_overlay(image, scaled, (w, h), n_passes, lines, cands), key=f"overlay_{key}")
         notes = []
         if not read:
             notes.append(f"{upload.get('name') or 'Drawing'}"
@@ -699,7 +712,12 @@ def render_drawing_review(info, upload, key):
         if tiling:
             gc, gr = tiling.get("grid", [0, 0])
             notes.append(f"Large sheet: read in {tiling.get('tiles')} full-resolution tiles ({gc}×{gr}) "
-                         "plus an overview; dotted lines mark where the tiles' shares meet.")
+                         "plus an overview; dotted grey lines mark where the tiles' shares meet. The "
+                         "overview decides what is counted; the tiles sharpen the boxes.")
+        n_c = sum(len(v) for v in cands.values())
+        if n_c:
+            notes.append(f"{n_c} dotted box{'es' if n_c > 1 else ''}: found in a tile but not on the overview, "
+                         "so not counted — usually the same feature in a second view. Check them.")
         if read and not instances:
             notes.append("No holes, slots or pockets were located on this drawing.")
         for n in notes:
@@ -716,8 +734,10 @@ def render_drawing_review(info, upload, key):
             per_pass = {}
         rows = []
         for feat in INSTANCE_FEATURES:
-            if feat in instances or any(feat in c for c in per_pass.values()):
+            if feat in instances or feat in cands or any(feat in c for c in per_pass.values()):
                 row = {"Feature": feat, "Count": len(instances.get(feat, []))}
+                if cands:
+                    row["To check"] = len(cands.get(feat, []))
                 for name, counts in per_pass.items():
                     row[{"geometry": "Geom.", "annotation": "Annot."}.get(name, name)] = counts.get(feat, 0)
                 rows.append(row)
