@@ -149,22 +149,41 @@ For the countable features it also reports, for each mode:
 - **count accuracy** and **count MAE** over every (drawing, feature) pair, and the share of drawings where every count is right;
 - **box localization**: a predicted box matches a true instance if its centre lies inside one of that instance's view boxes (with a small margin); each true instance can be matched once. From this come box **precision, recall and F1**, the mean IoU of the matches and the share of matches with IoU ≥ 0.5.
 
-### Results (Qwen3.8-27B via Groq, 19 labelled drawings)
+### Results (19 labelled drawings)
 
-| Mode | Precision | Recall | F1 | Exact match |
+Two vision models were evaluated on the same drawings: Qwen3.8-27B on Groq's free tier (prompt version 2, features only) and Claude Opus 5.5 at effort `low` (prompt version 3, features plus counts and boxes).
+
+**Feature detection**
+
+| Model · mode | Precision | Recall | F1 | Exact match |
 | --- | --- | --- | --- | --- |
-| Geometry pass only | 97.0 % | 92.9 % | 94.9 % | 68.4 % |
-| Annotation pass only | 94.4 % | 95.7 % | 95.0 % | 68.4 % |
-| **Union (N = 2)** | **94.4 %** | **95.7 %** | **95.0 %** | **68.4 %** |
+| Qwen3.8-27B · geometry pass | 97.0 % | 92.9 % | 94.9 % | 68.4 % |
+| Qwen3.8-27B · annotation pass | 94.4 % | 95.7 % | 95.0 % | 68.4 % |
+| Qwen3.8-27B · union (N = 2) | 94.4 % | 95.7 % | 95.0 % | 68.4 % |
+| Claude Opus 5.5 · geometry pass | 94.6 % | 100 % | 97.2 % | 79.0 % |
+| Claude Opus 5.5 · annotation pass | **98.6 %** | **100 %** | **99.3 %** | **94.7 %** |
+| Claude Opus 5.5 · union (N = 2) | 94.6 % | 100 % | 97.2 % | 79.0 % |
 
-Title block: **material 100 %, tolerance 100 %** (19/19 drawings). Full report: [`data/vlm_eval_report.md`](data/vlm_eval_report.md).
+Title block: **material 100 %, tolerance 100 %** for both models (19/19 drawings).
 
-- The union recovered every feature that the geometry pass missed (recall 92.9 % → 95.7 %). On this set it matched the annotation pass alone rather than exceeding it, because the two passes rarely missed *different* features.
-- Remaining errors:
-  - **Face** was missed on 3 drawings where a faced surface is shown only by a surface-finish symbol.
-  - **Fillet** was reported on 3 drawings with rounded shapes that are not fillets (rounded keyway ends, gear teeth).
-- The drawings are synthetic and drawn by `generate_test_drawings.py`. Real scans and hand sketches are expected to be harder.
-- These numbers come from prompt version 2, which did not ask for boxes. Count and box metrics appear in the report after a run with the current prompt (version 3).
+**Counting and localization** (Claude Opus 5.5; Hole, Counterbore, Countersink, Slot, Pocket, Keyway, Boss)
+
+| Mode | Count accuracy | Drawings with all counts right | Box precision | Box recall | Mean IoU | IoU ≥ 0.5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Geometry pass | 100 % | 100 % | 100 % | 100 % | 0.94 | 100 % |
+| Annotation pass | 100 % | 100 % | 100 % | 100 % | 0.94 | 100 % |
+| Union (N = 2) | 100 % | 100 % | 100 % | 100 % | 0.94 | 100 % |
+
+All **45 feature instances** were counted correctly, including the 7 holes of the housing cover, the 4 counterbored holes of the pocketed housing and the pocket drawn in two views, and every box landed on its instance. The full Claude run (38 requests) used 218k input and 16k output tokens, about **$1.19**.
+
+Full reports: [`data/vlm_eval_report.md`](data/vlm_eval_report.md) (Qwen) and [`data/vlm_eval_report_anthropic.md`](data/vlm_eval_report_anthropic.md) (Claude).
+
+What the numbers show:
+- **The union helps the weaker reader and hurts the stronger one.** For Qwen, the union recovered every feature the geometry pass missed (recall 92.9 % → 95.7 %). Claude missed nothing in either pass, so the union only added the geometry pass's three false positives; for Claude, the annotation pass alone is both more accurate and half the cost. The right consensus setting depends on the model.
+- **Remaining errors:**
+  - Qwen missed **Face** on 3 drawings where a faced surface is shown only by a surface-finish symbol, and reported **Fillet** on 3 drawings with rounded shapes that are not fillets (rounded keyway ends, gear teeth).
+  - Claude's four false positives are borderline readings: **Eccentric** on the cam disc, **Slot** for the keyed shaft's keyway, **Undercut** for a retaining groove and **Taper** for the V-belt groove. The labels were not changed after the run, so they are counted as errors.
+- **Limits:** the drawings are synthetic, drawn by `generate_test_drawings.py`, clean and of one sheet size. Real scans, hand sketches and large dense sheets are expected to be harder, especially for counting.
 
 ### What It Can Read
 
@@ -486,7 +505,8 @@ All tests run offline: the Groq and Anthropic clients and the LLM planner are re
 | Tests                         | 203 / 203 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq; Claude as an alternative VLM   |
-| VLM feature extraction        | 95.0 % F1 on 19 labelled drawings; title block 100 % |
+| VLM feature extraction        | F1 95.0 % (Qwen) / 97.2 % (Claude) on 19 labelled drawings; title block 100 % |
+| Feature counting (Claude)     | 45 / 45 instances counted and located (mean IoU 0.94) |
 | Interface                      | Interactive Streamlit dashboard with Pareto visualization |
 
 ---
@@ -509,6 +529,7 @@ All tests run offline: the Groq and Anthropic clients and the LLM planner are re
 - Review low-confidence precedence rules for possible promotion to enforced status.
 - Extend the LLM Planner to accept free-text natural-language part descriptions.
 - Add real (scanned / hand-drawn) drawings to the labelled VLM benchmark, and measure run-to-run stability of single-pass vs. union extraction.
+- Make the number of passes a per-model setting (one annotation pass for Claude, union of two for Qwen).
 - Split large sheets into overlapping tiles before extraction, so small features on A1/A0 drawings stay legible, and merge the boxes back.
 - Let NSGA-II also mutate *which* alternative operation chain a feature uses (e.g. Drilling vs. Drilling+Reaming), not only operation order.
 
