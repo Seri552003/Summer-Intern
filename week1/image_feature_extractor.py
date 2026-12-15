@@ -134,10 +134,15 @@ def default_passes(provider: str) -> list:
 # few pixels. Instead it is cut into overlapping tiles read at full resolution
 # (plus one downscaled overview for the title block and part type), and the
 # boxes are mapped back to sheet pixels.
-#   VLM_TILING = auto (default: tile Claude reads of sheets with a long side
-#                >= TILE_MIN_SIDE_PX) | on (always, when larger than a tile) | off
+#   VLM_TILING = auto (default: tile Claude reads of sheets that would be
+#                shrunk more than TILE_MIN_SHRINK x when sent whole)
+#              | on (always, when larger than a tile) | off
+# Sent whole at MAX_SIDE_PX, a 5259 px sheet (shrunk 2.6x) was still counted
+# 100 % right for 1/8 of the cost of tiling it (13 requests), so auto tiles
+# only sheets shrunk more than 3x: a long side over 3 x 2048 = 6144 px (an A1
+# or A0 sheet at 200 dpi). A2 and smaller are read whole.
 TILING = os.getenv("VLM_TILING", "auto").strip().lower()
-TILE_MIN_SIDE_PX = 3000
+TILE_MIN_SHRINK = 3.0
 TILE_SIZE_PX = 1600          # fits Claude's image limits without downscaling
 TILE_OVERLAP_PX = 256        # a feature smaller than this lies whole in some tile
 MAX_TILES = 24
@@ -1536,7 +1541,8 @@ def extract_features_from_image(image_bytes: bytes, image_format: str = "png",
     try:
         img, info = load_image(image_bytes, image_format, pdf_dpi=TILE_PDF_DPI if may_tile else None)
         long_side = max(img.size)
-        tiled = may_tile and (long_side > TILE_SIZE_PX if mode == "on" else long_side >= TILE_MIN_SIDE_PX)
+        tiled = may_tile and (long_side > TILE_SIZE_PX if mode == "on"
+                              else long_side > TILE_MIN_SHRINK * MAX_SIDE_PX)
         if not tiled and may_tile and info["from_pdf"]:
             img, info = load_image(image_bytes, image_format)    # usual rendering
         prepared = None if tiled else prepare_pil(img, **info)

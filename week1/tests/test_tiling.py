@@ -129,13 +129,27 @@ def test_fragments_from_different_tiles_are_joined():
 # ── tiled extraction with a perfect reader ───────────
 
 def _extract_tiled(monkeypatch, sheet, **kw):
+    """The test sheets (5259 px) are below the auto threshold, so tiling is asked for."""
+    kw.setdefault("tiling", "on")
     fake = PerfectReader(sheet["label"]["image_size"], _truth(sheet["label"]), **kw.pop("fake_kw", {}))
     monkeypatch.setattr(ife, "anthropic_client", fake)
     res = ife.extract_features_from_image(sheet["bytes"], "png", provider="anthropic", **kw)
     return res, fake
 
 
-def test_large_sheet_is_tiled_automatically(monkeypatch, sheets):
+def test_auto_tiles_only_sheets_shrunk_more_than_3x(monkeypatch, sheets):
+    # 5259 px sent whole is shrunk 2.6x: read whole, one request
+    res, fake = _extract_tiled(monkeypatch, sheets[0], tiling="auto")
+    assert res["success"] and not res.get("tiled") and len(fake.prompts) == 1
+    # just over 3 x 2048 px: tiled
+    W, H = int(ife.TILE_MIN_SHRINK * ife.MAX_SIDE_PX) + 8, 3000
+    fake = PerfectReader((W, H), [("Hole", [100, 100, 140, 140])])
+    monkeypatch.setattr(ife, "anthropic_client", fake)
+    res = ife.extract_features_from_image(_sheet_png((W, H)), "png", provider="anthropic")
+    assert res["tiled"] and res["counts"] == {"Hole": 1}
+
+
+def test_large_sheet_is_tiled(monkeypatch, sheets):
     res, fake = _extract_tiled(monkeypatch, sheets[0])
     assert res["success"] and res["tiled"]
     tiling = res["image_info"]["tiling"]
@@ -166,7 +180,7 @@ def test_feature_cut_by_tile_edges_is_counted_once(monkeypatch):
     sheet = {"bytes": _sheet_png((W, H)), "label": {"image_size": [W, H], "instances": {}}}
     fake = PerfectReader((W, H), truth)
     monkeypatch.setattr(ife, "anthropic_client", fake)
-    res = ife.extract_features_from_image(sheet["bytes"], "png", provider="anthropic")
+    res = ife.extract_features_from_image(sheet["bytes"], "png", provider="anthropic", tiling="on")
     assert res["counts"] == {"Pocket": 1, "Slot": 1, "Hole": 1}
     for f, box in truth:
         assert res["instances"][f][0]["box"] == [float(v) for v in box], f
@@ -197,7 +211,7 @@ def test_tiling_on_tiles_a_medium_image(monkeypatch):
 
 def test_tiled_result_is_cached(monkeypatch, sheets):
     res, fake = _extract_tiled(monkeypatch, sheets[0])
-    again = ife.extract_features_from_image(sheets[0]["bytes"], "png", provider="anthropic")
+    again = ife.extract_features_from_image(sheets[0]["bytes"], "png", provider="anthropic", tiling="on")
     assert again["cached"] and again["counts"] == res["counts"] and len(fake.prompts) == 13
 
 
@@ -299,7 +313,8 @@ class SecondViewReader(PerfectReader):
 def _second_view_sheet(monkeypatch, sheet):
     fake = SecondViewReader(sheet["label"]["image_size"], sheet["label"])
     monkeypatch.setattr(ife, "anthropic_client", fake)
-    return ife.extract_features_from_image(sheet["bytes"], "png", provider="anthropic", use_cache=False)
+    return ife.extract_features_from_image(sheet["bytes"], "png", provider="anthropic", use_cache=False,
+                                          tiling="on")
 
 
 def _n(instances):
