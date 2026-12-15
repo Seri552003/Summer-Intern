@@ -9,7 +9,7 @@ Department of Mechanical Engineering, IIT Kharagpur · Supervised by Prof. Sankh
 
 ## 📌 Project Status
 
-**Weeks 1–6 Complete** | 203/203 Tests Passing | 200/200 Parts Planned | Interactive UI Live
+**Weeks 1–6 Complete** | 233/233 Tests Passing | 200/200 Parts Planned | Interactive UI Live
 
 | Week   | Module                                                  | Status      |
 | ------ | -------------------------------------------------------- | ----------- |
@@ -102,7 +102,11 @@ The most distinctive user-facing feature of the system: instead of manually sele
 2. The prepared image is sent to a vision model with a structured prompt listing all 36 valid feature names and how each usually appears in a drawing. Two providers are supported, selected with `VLM_PROVIDER`:
    - `groq` (default): **Qwen3.8-27B Vision** on Groq's free tier;
    - `anthropic`: **Claude** (`ANTHROPIC_VISION_MODEL`, default `claude-opus-5-5`; `ANTHROPIC_EFFORT`, default `low`). The image is resized to Claude's image limits before sending, so the pixel coordinates the model returns refer to exactly the image it saw.
-3. **Multi-pass consensus sampling (N = 2, union):** the same image is read twice with different focus — a *geometry* pass (views, outlines, hidden lines) and an *annotation* pass (callouts such as Ø, R, M10, 1×45°, notes, title block). Each pass is validated on its own, and the final list is the **union** of both, so a feature missed by one pass is usually caught by the other. The passes can optionally run in parallel (`PARALLEL_PASSES`), which roughly halves latency but uses the free-tier rate limit faster.
+3. **Reading passes, set per model:** there are two reading passes with different focus — a *geometry* pass (views, outlines, hidden lines) and an *annotation* pass (callouts such as Ø, R, M10, 1×45°, notes, title block). Each pass is validated on its own. How many run depends on the model, following the evaluation below:
+   - **Qwen (Groq): both passes, union** (N = 2). A feature missed by one pass is usually caught by the other.
+   - **Claude: the annotation pass only.** On Claude the single annotation pass was more accurate than the union and costs half as much.
+
+   `VLM_PASSES=geometry,annotation` (or `annotation`) overrides the default for either model. With two passes, they can run in parallel (`PARALLEL_PASSES`), which roughly halves latency but uses the free-tier rate limit faster.
 4. Each pass returns structured JSON:
    - features, each with short **evidence** (where it was seen, e.g. "note M10x1.5");
    - **part type** (rotational / prismatic);
@@ -112,12 +116,17 @@ The most distinctive user-facing feature of the system: instead of manually sele
 
    Feature names are matched to the vocabulary, tolerating case and spacing (e.g. "gear teeth" → `Gear_Teeth`). Unrecognized terms are rejected and shown separately.
 5. **Consistency checks:** lathe-only features on a part both passes call prismatic are flagged, as is disagreement between passes about the part type. Flagged features are not removed; the user decides.
-6. **Counting and locating:** boxes are checked (valid numbers, inside the image) and scaled back to the uploaded image's pixels. Boxes from the two passes that overlap are merged into one instance, so the final **count** of each feature is the number of merged instances. An instance found by only one pass is marked for review.
-7. **Agreement-based confidence:** confidence comes from how many features both passes agreed on, not from the model's self-reported confidence (which is still shown). A failed pass or a pass that reports "low" caps it at medium.
-8. **Title block → sidebar:** material is mapped to the 7 system materials (e.g. "EN8" → Steel, "Al 6061" → Aluminum). Tolerance is snapped to the nearest dropdown option (e.g. "±0.008" → 0.01mm). Dimensions are range-checked. All three are pre-filled into the sidebar, where the user can change them.
-9. Detected features are pre-filled into a **confirmation multiselect**. The consensus panel shows, for each feature, its count, how many passes saw it and their evidence; features seen in only one pass are marked "please verify". The dashboard's **Drawing review** shows the drawing with an outline around every located feature (dashed when only one pass found it) and the counts from each pass.
-10. Results are **cached** by image content, prompt version, provider and model, so re-extracting the same drawing costs no API calls and gives the same answer. Only results where every pass succeeded are cached.
-11. Groq free-tier rate limits (HTTP 429) are handled automatically by retrying with a smaller token budget. A spent quota, an empty Claude credit balance or missing credentials stop the extraction with a clear message instead of retrying.
+6. **Counting and locating:** boxes are checked (valid numbers, inside the image) and scaled back to the uploaded image's pixels. With two passes, boxes that overlap are merged into one instance, so the final **count** of each feature is the number of merged instances; an instance found by only one pass is marked for review.
+7. **Confidence:** with two passes, confidence comes from how many features both passes agreed on, not from the model's self-reported confidence (which is still shown); a failed pass or a pass that reports "low" caps it at medium. With one pass, it is the model's own rating.
+8. **Large sheets are tiled** (`VLM_TILING`, default `auto`). Sent whole, an A1 or A0 sheet rendered at 200 dpi is shrunk about 3× to fit the model's image limit, and small holes and callouts become hard to read. With Claude, a sheet whose long side is 3000 px or more (PDFs are rendered at 200 dpi for this) is read as:
+   - one **overview** of the whole sheet, for the title block;
+   - overlapping **full-resolution tiles** (1600 px, 256 px overlap, at most 24; four requests at a time). Each tile is told where it sits on the sheet.
+
+   Each tile owns a "core": its share of the sheet, with every overlap split at its middle. A box is kept only from the tile whose core holds its centre, so features in an overlap are not counted twice. A feature cut by a tile edge is boxed in pieces by its neighbouring tiles, and the pieces are joined back into one box. `VLM_TILING=on` tiles with either model; `off` never tiles.
+9. **Title block → sidebar:** material is mapped to the 7 system materials (e.g. "EN8" → Steel, "Al 6061" → Aluminum). Tolerance is snapped to the nearest dropdown option (e.g. "±0.008" → 0.01mm). Dimensions are range-checked. All three are pre-filled into the sidebar, where the user can change them.
+10. Detected features are pre-filled into a **confirmation multiselect**. The details panel shows, for each feature, its count, its evidence and (with two passes) how many passes saw it; features seen in only one pass are marked "please verify". The dashboard's **Drawing review** shows the uploaded drawing as soon as it is uploaded (a PDF's first page too). After extraction it adds an outline around every located feature, dashed when only one of two passes found it. It also shows the counts and, for a tiled sheet, dotted lines where the tiles meet.
+11. Results are **cached** by image content, prompt version, provider, model, passes and tiling, so re-extracting the same drawing costs no API calls and gives the same answer. Only results where every pass succeeded are cached.
+12. Groq free-tier rate limits (HTTP 429) are handled automatically by retrying with a smaller token budget. A spent quota, an empty Claude credit balance or missing credentials stop the extraction with a clear message instead of retrying.
 
 ### Measuring Accuracy
 
@@ -139,7 +148,7 @@ python evaluate_extraction.py --provider anthropic                            # 
 python evaluate_extraction.py --provider anthropic --model claude-sonnet-5-5  # another Claude model
 ```
 
-For Claude, sign in once with `ant auth login`, or put `ANTHROPIC_API_KEY=...` in `week6/.env` (it is git-ignored). A full run is 38 requests (19 drawings × 2 passes); at effort `low` it costs about $1.50–2.50 on Claude Opus 5.5 (about 4,700 input tokens per request, of which 2,835 are the image), and less on Sonnet or Haiku. The report prints the tokens used and the estimated cost. Claude results are written to `data/vlm_eval_results_anthropic.json` and `data/vlm_eval_report_anthropic.md`, so the Groq results are kept.
+The evaluation always runs both passes, so all three modes (geometry, annotation, union) are scored from one run. For Claude, sign in once with `ant auth login`, or put `ANTHROPIC_API_KEY=...` in `week6/.env` (it is git-ignored). A full run is 38 requests (19 drawings × 2 passes); at effort `low` it costs about $1.50–2.50 on Claude Opus 5.5 (about 4,700 input tokens per request, of which 2,835 are the image), and less on Sonnet or Haiku. The report prints the tokens used and the estimated cost. Claude results are written to `data/vlm_eval_results_anthropic.json` and `data/vlm_eval_report_anthropic.md`, so the Groq results are kept.
 
 Groq's free tier has a **daily** token quota, which covers about 20 drawings (two passes each). When it is reached, the run stops, saves what it has, and tells you to finish later with `--resume`. Drawings whose extraction failed (API error or quota) are listed as "not scored" rather than counted as misses, and all three modes are compared on the same set of fully completed drawings.
 
@@ -179,11 +188,35 @@ All **45 feature instances** were counted correctly, including the 7 holes of th
 Full reports: [`data/vlm_eval_report.md`](data/vlm_eval_report.md) (Qwen) and [`data/vlm_eval_report_anthropic.md`](data/vlm_eval_report_anthropic.md) (Claude).
 
 What the numbers show:
-- **The union helps the weaker reader and hurts the stronger one.** For Qwen, the union recovered every feature the geometry pass missed (recall 92.9 % → 95.7 %). Claude missed nothing in either pass, so the union only added the geometry pass's three false positives; for Claude, the annotation pass alone is both more accurate and half the cost. The right consensus setting depends on the model.
+- **The union helps the weaker reader and hurts the stronger one.** For Qwen, the union recovered every feature the geometry pass missed (recall 92.9 % → 95.7 %). Claude missed nothing in either pass, so the union only added the geometry pass's three false positives; for Claude, the annotation pass alone is both more accurate and half the cost. The right consensus setting depends on the model, so the extractor now uses the union for Qwen and the annotation pass alone for Claude.
 - **Remaining errors:**
   - Qwen missed **Face** on 3 drawings where a faced surface is shown only by a surface-finish symbol, and reported **Fillet** on 3 drawings with rounded shapes that are not fillets (rounded keyway ends, gear teeth).
   - Claude's four false positives are borderline readings: **Eccentric** on the cam disc, **Slot** for the keyed shaft's keyway, **Undercut** for a retaining groove and **Taper** for the V-belt groove. The labels were not changed after the run, so they are counted as errors.
-- **Limits:** the drawings are synthetic, drawn by `generate_test_drawings.py`, clean and of one sheet size. Real scans, hand sketches and large dense sheets are expected to be harder, especially for counting.
+- **Limits:** the drawings are synthetic, drawn by `generate_test_drawings.py`, clean and of one sheet size. Real scans, hand sketches and large dense sheets are expected to be harder, especially for counting. The two tools below test those cases.
+
+### Large Sheets (tiling)
+
+`--large-sheets` builds two A1-sized sheets (5259 × 3720 px) by placing 9 labelled drawings side by side at full size, with their combined ground truth (43 instances in total). It then reads each sheet twice:
+- **whole**: the sheet is shrunk 2.3× to 2296 × 1624 px to fit Claude's image limit, as without tiling (1 request);
+- **tiled**: 12 full-resolution tiles plus an overview (13 requests).
+
+```bat
+cd week1
+python evaluate_extraction.py --provider anthropic --large-sheets
+```
+
+That is 28 requests, about $1 on Claude Opus 5.5. The report compares features, counts and boxes for the two ways of reading, with the tokens and requests used. Results go to `data/vlm_large_sheets_results_anthropic.json` and `data/vlm_large_sheets_report_anthropic.md`. `--rescore` re-scores saved results without API calls.
+
+### Real Drawings
+
+`real_drawings/` holds the tooling for scans, photos, CAD exports and hand sketches. Copy the drawings into that folder and describe each one in `real_drawings/labels.json`; the format is in [`real_drawings/README.md`](real_drawings/README.md) and [`labels.example.json`](real_drawings/labels.example.json). For real drawings, the counts can be given without boxes, and material and tolerance are optional. Then run:
+
+```bat
+cd week1
+python evaluate_extraction.py --provider anthropic --tiling auto --images ..\real_drawings --labels ..\real_drawings\labels.json --out ..\data\vlm_eval_real_results.json --report ..\data\vlm_eval_real_report.md
+```
+
+This costs about $0.07 per drawing with Claude Opus 5.5 (two passes for the three-mode comparison, plus tiles for large sheets).
 
 ### What It Can Read
 
@@ -230,9 +263,9 @@ The selected route is run through an explicit finite-state machine (see [FSM Val
 
 ### Step 8 — Dashboard Output
 
-The sidebar is organised in three steps: **Drawing & features** (upload a PNG / JPG / PDF drawing and extract, or select features manually), **Planning** (Route only / Full analysis, machine strategy) and **Part** (material, tolerance, batch size, dimensions; pre-filled from the drawing's title block). The landing page shows the system's key figures (live from the code and the benchmark files) and the five pipeline stages. After a drawing is read, a **Drawing review** section shows it with an outline around each located hole, slot, pocket and so on, plus the counts from each reading pass.
+The sidebar is organised in three steps: **Drawing & features** (upload a PNG / JPG / PDF drawing and extract, or select features manually), **Planning** (Route only / Full analysis, machine strategy) and **Part** (material, tolerance, batch size, dimensions; pre-filled from the drawing's title block). The landing page shows the system's key figures (live from the code and the benchmark files) and the five pipeline stages. The figures include drawing-reading accuracy for both vision models (feature F1, and features counted and located). As soon as a drawing is uploaded, a **Drawing review** section shows it. After **Extract features**, the review adds an outline around each located hole, slot, pocket and so on, plus the counts. Uploading another file clears the previous file's results.
 
-A generated plan opens with a KPI row (cycle time, unit cost, energy, efficiency, changeovers) and the **optimal operation sequence**: numbered steps colour-coded by machine (lathe, milling, lathe-or-mill, any machine; changeovers dashed), plus completeness and FSM verdicts. Details are in four tabs, plus a fifth **Drawing** tab (the drawing review) when features were located on an uploaded drawing:
+A generated plan opens with a KPI row (cycle time, unit cost, energy, efficiency, changeovers) and the **optimal operation sequence**: numbered steps colour-coded by machine (lathe, milling, lathe-or-mill, any machine; changeovers dashed), plus completeness and FSM verdicts. Details are in four tabs, plus a fifth **Drawing** tab (the drawing review) when a drawing was uploaded:
 
 - **Time & cost** — cycle-time components (machining, tool changes, position changes, changeover), where each setup change occurs, per-operation detail, a unit-cost waterfall (machining → setup → changeover → batch discount → unit cost) and normalised agent scores.
 - **Trade-offs** — Pareto front in 2D (time vs cost, marker size = energy) and 3D, small-multiple bar charts comparing routes on each objective, and a route table in which routes that differ only in step order are grouped.
@@ -376,9 +409,11 @@ INTERN-PROJECT/
 │
 ├── week1/                       Feature Vocabulary, Tokenization, Dynamic Route Builder
 │   ├── feature_vocab.py         36 features, Feature→Operations mapping
-│   ├── image_feature_extractor.py  VLM extraction: preparation, 2-pass consensus, title block,
-│   │                               feature counts + boxes; Groq or Claude
-│   ├── evaluate_extraction.py   Precision/recall/F1, count accuracy, box localization
+│   ├── image_feature_extractor.py  VLM extraction: preparation, per-model reading passes,
+│   │                               title block, feature counts + boxes, large-sheet tiling;
+│   │                               Groq or Claude
+│   ├── evaluate_extraction.py   Precision/recall/F1, count accuracy, box localization,
+│   │                            large-sheet (whole vs. tiled) and real-drawing runs
 │   ├── material_tokens.py       7 materials, tolerance & batch categories
 │   ├── token_map.json           Token ID mapping (features, materials, 41 operations)
 │   ├── parser.py                JSON input validator
@@ -411,7 +446,7 @@ INTERN-PROJECT/
 │   ├── full_pipeline.py         Complete Week 1→5 pipeline + per-archetype/material benchmark
 │   ├── final_report.py          Report with live counts and a real pytest run
 │   ├── app.py                   Streamlit interactive dashboard
-│   └── tests/                   End-to-end 200-part benchmark tests
+│   └── tests/                   200-part benchmark + dashboard drawing-review tests
 │
 ├── data/                        Dataset
 │   ├── generate_dataset.py      200 parts across 19 manufacturing archetypes
@@ -419,6 +454,7 @@ INTERN-PROJECT/
 │   └── final_results.json
 │
 ├── sample_drawings/             19 labelled test drawings + labels.json
+├── real_drawings/               Where real scans / sketches go, with the label format
 ├── generate_test_drawings.py    Generates the labelled drawing set
 └── README.md                    This file
 ```
@@ -475,10 +511,11 @@ python final_report.py
 | Week 1 — Vocabulary & Tokenizer             | 21    | ✅ All Passing |
 | Week 1 — Image extractor (429 retry)        | 5     | ✅ All Passing |
 | Week 1 — Image extractor (consensus, evidence, title block, cache) | 17 | ✅ All Passing |
-| Week 1 — Image extractor (counts, boxes, Claude provider) | 31 | ✅ All Passing |
+| Week 1 — Image extractor (counts, boxes, Claude provider, passes per model) | 33 | ✅ All Passing |
 | Week 1 — Image preparation & normalization  | 33    | ✅ All Passing |
 | Week 1 — VLM evaluation harness & labels    | 15    | ✅ All Passing |
-| Week 1 — Count & box scoring, per-provider runs | 14 | ✅ All Passing |
+| Week 1 — Count & box scoring, per-provider runs, real-drawing labels | 17 | ✅ All Passing |
+| Week 1 — Large-sheet tiling & large-sheet evaluation | 19 | ✅ All Passing |
 | Week 1 — Ground-truth counts & boxes        | 7     | ✅ All Passing |
 | Week 2 — Planner                            | 6     | ✅ All Passing |
 | Week 3 — Multi-Agent Eval                   | 13    | ✅ All Passing |
@@ -486,9 +523,10 @@ python final_report.py
 | Week 4 — FSM states & NSGA-II evolution     | 13    | ✅ All Passing |
 | Week 5 — Self-Correction                    | 12    | ✅ All Passing |
 | Week 6 — End-to-end 200-part benchmark      | 4     | ✅ All Passing |
-| **Total**                                   | **203**| **✅ All Passing** |
+| Week 6 — Dashboard drawing review (upload, PDF, tiles, KPIs) | 6 | ✅ All Passing |
+| **Total**                                   | **233**| **✅ All Passing** |
 
-All tests run offline: the Groq and Anthropic clients and the LLM planner are replaced by stubs.
+All tests run offline: the Groq and Anthropic clients, the vision model and the LLM planner are replaced by stubs.
 
 ---
 
@@ -502,10 +540,10 @@ All tests run offline: the Groq and Anthropic clients and the LLM planner are re
 | Dataset                        | 200 parts across 19 realistic manufacturing archetypes |
 | Optimization objectives        | 3 — Time, Cost, Energy (NSGA-II, 30 generations)     |
 | Pipeline success              | 200 / 200 parts (FSM-accepted + feature-complete)    |
-| Tests                         | 203 / 203 passing                                    |
+| Tests                         | 233 / 233 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq; Claude as an alternative VLM   |
-| VLM feature extraction        | F1 95.0 % (Qwen) / 97.2 % (Claude) on 19 labelled drawings; title block 100 % |
+| VLM feature extraction        | F1 95.0 % (Qwen, 2 passes) / 99.3 % (Claude, 1 pass) on 19 labelled drawings; title block 100 % |
 | Feature counting (Claude)     | 45 / 45 instances counted and located (mean IoU 0.94) |
 | Interface                      | Interactive Streamlit dashboard with Pareto visualization |
 
@@ -528,9 +566,8 @@ All tests run offline: the Groq and Anthropic clients and the LLM planner are re
 - Calibrate cutting-parameter tables against real machining data where available.
 - Review low-confidence precedence rules for possible promotion to enforced status.
 - Extend the LLM Planner to accept free-text natural-language part descriptions.
-- Add real (scanned / hand-drawn) drawings to the labelled VLM benchmark, and measure run-to-run stability of single-pass vs. union extraction.
-- Make the number of passes a per-model setting (one annotation pass for Claude, union of two for Qwen).
-- Split large sheets into overlapping tiles before extraction, so small features on A1/A0 drawings stay legible, and merge the boxes back.
+- Label real scans and hand sketches in `real_drawings/` and run the real-drawing evaluation; measure run-to-run stability of single-pass vs. union extraction.
+- Run the large-sheet evaluation and tune the tile size and overlap from its results.
 - Let NSGA-II also mutate *which* alternative operation chain a feature uses (e.g. Drilling vs. Drilling+Reaming), not only operation order.
 
 ---
