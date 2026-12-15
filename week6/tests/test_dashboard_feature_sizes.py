@@ -239,6 +239,40 @@ def test_a_written_depth_is_kept_and_other_features_are_not_made_through():
         {"length": 30.0, "width": 20.0}
 
 
+def test_flange_plate_diameter_from_its_diagonal_and_countersink_depth(app, monkeypatch):
+    # a real run: the plate kept the 25 mm default diameter (Facing costed at
+    # 3 s) and the countersinks the 2 mm default depth
+    at, seen = app
+    res = _v5("flange_plate.png", "prismatic", {"length_mm": 130.0, "width_mm": 100.0, "depth_mm": 12.0})
+    for i in res["instances"]["Counterbore"] + res["instances"]["Countersink"]:
+        i["size"]["through"] = True                       # "2x Ø10 THRU CBORE Ø18": the hole's THRU
+    _extract(at, monkeypatch, res, "flange_plate.png")
+    n = lambda k: at.number_input(key=k).value  # noqa: E731
+    assert n("dim_diameter") == 164.0                                     # √(130² + 100²)
+    assert any("diagonal" in i.value for i in at.info)
+    assert (n("fs_Hole_diameter"), n("fs_Hole_depth")) == (10.0, 12.0)
+    assert (n("fs_Countersink_diameter"), n("fs_Countersink_depth")) == (16.0, 3.0)   # (16 - 10) / 2
+    assert (n("fs_Counterbore_diameter"), n("fs_Counterbore_depth")) == (18.0, 6.0)   # written, not 12
+    next(b for b in at.button if "Generate" in b.label).click().run()
+    assert not at.exception
+    assert seen[-1]["diameter"] == 164.0
+
+
+def test_a_written_diameter_or_a_round_part_is_not_given_a_diagonal(app, monkeypatch):
+    at, _ = app
+    res = _v5("keyed_shaft.png", "rotational", {"length_mm": 150.0, "width_mm": 40.0})
+    res["estimated_dimensions"] = None
+    _extract(at, monkeypatch, res, "keyed_shaft.png")
+    assert at.number_input(key="dim_diameter").value == 25.0               # left for the user
+    assert not any("diagonal" in i.value for i in at.info)
+
+
+def test_countersink_depth():
+    assert fs.countersink_depth(16, 10) == 3.0
+    assert fs.countersink_depth(16, 10, 120) == pytest.approx(1.73, abs=0.01)
+    assert fs.countersink_depth(10, 10) is None and fs.countersink_depth(16, None) is None
+
+
 def test_keyway_type_can_be_chosen_by_hand(app):
     at, seen = app
     at.radio(key="input_method").set_value("Select manually").run()

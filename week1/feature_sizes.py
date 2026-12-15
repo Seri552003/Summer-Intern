@@ -11,6 +11,8 @@
 #
 # dims is what agents._op_time reads: diameter / length / depth / width (mm).
 
+import math
+
 import feature_vocab as fv
 
 # Fields a user can enter for each feature: (key, label, default mm).
@@ -123,6 +125,17 @@ def below_stock(feature: str, reads: list, stock_diameter: float = None) -> list
 # kept only on the boxed Hole (and maybe no size at all on the Bore); none of
 # them may fall back to a default depth, which can exceed the part (30 on 18).
 THROUGH_UNLESS_DEPTH = {"Hole", "Reamed_Hole", "Bore"}
+# Recesses at a hole's mouth: "Ø10 THRU CBORE Ø18" is the hole's THRU, never theirs
+HOLE_RECESSES = {"Counterbore", "Countersink", "Spotface"}
+
+
+def countersink_depth(csk_diameter: float, hole_diameter: float, angle_deg: float = 90.0):
+    """Depth of a countersink from its Ø and the hole's Ø: the cone's radial
+    step over tan(half angle); 90° is the usual metric countersink. None when
+    the countersink is not wider than the hole."""
+    if not (csk_diameter and hole_diameter) or csk_diameter <= hole_diameter:
+        return None
+    return round((csk_diameter - hole_diameter) / 2 / math.tan(math.radians(angle_deg / 2)), 2)
 
 
 def from_drawing(feature: str, instances: list, through_depth: float = None) -> dict:
@@ -139,7 +152,7 @@ def from_drawing(feature: str, instances: list, through_depth: float = None) -> 
         vals = [round(float(v), 2) for v in vals if isinstance(v, (int, float)) and v > 0]
         if vals:
             out[dst] = max(set(vals), key=lambda v: (vals.count(v), v))
-    if "depth" in keys and "depth" not in out and through_depth:
+    if "depth" in keys and "depth" not in out and through_depth and feature not in HOLE_RECESSES:
         if any((i.get("size") or {}).get("through") for i in instances) or \
                 feature in THROUGH_UNLESS_DEPTH:
             out["depth"] = float(through_depth)

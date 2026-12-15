@@ -18,6 +18,7 @@
 import hashlib
 import html
 import json
+import math
 import os
 import sys
 import time
@@ -317,6 +318,12 @@ def stock_prefill(extraction) -> tuple:
         elif est.get(src):
             out[dst] = float(est[src])
             estimated.append(f"{src.replace('_mm', '').replace('depth', 'thickness')} ≈{est[src]:g}")
+    # A plate has no diameter, but facing it on a lathe sweeps the circle round
+    # its corners: its diagonal, not the 25 mm default
+    if "dim_diameter" not in out and (extraction or {}).get("part_type") != "rotational" \
+            and out.get("dim_length") and out.get("dim_width"):
+        out["dim_diameter"] = round(math.hypot(out["dim_length"], out["dim_width"]), 1)
+        written.append(f"diameter {out['dim_diameter']:g} mm (the plate's diagonal, for facing)")
     return out, written, estimated
 
 
@@ -345,6 +352,11 @@ def feature_size_prefill(extraction, stock_depth=None, stock_length=None) -> dic
     if read_dia and len(set(read_dia)) == 1:
         for f in holes:
             out.setdefault(f"fs_{f}_diameter", read_dia[0])
+    # a countersink's depth follows from its Ø and the hole's (90°)
+    if "fs_Countersink_diameter" in out and "fs_Countersink_depth" not in out:
+        d = fs.countersink_depth(out["fs_Countersink_diameter"], out.get("fs_Hole_diameter"))
+        if d:
+            out["fs_Countersink_depth"] = d
     # a keyway in a hub runs the hub's full length when no length is written
     if out.get("form_Keyway") == "internal" and "fs_Keyway_length" not in out and stock_length:
         out["fs_Keyway_length"] = float(stock_length)
