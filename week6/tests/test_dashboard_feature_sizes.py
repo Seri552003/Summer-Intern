@@ -197,11 +197,12 @@ def test_step_sizes_below_the_stock_are_kept():
 
 def test_one_bore_read_as_hole_reamed_hole_and_bore_goes_through_the_part(app, monkeypatch):
     # a real run on the cam: "Ø20 H7 THRU" was also listed as Reamed_Hole and
-    # Bore, sized Ø20 with no depth; they took default depths (15, 30)
+    # Bore (Ø20 with no depth, and nothing for the bore); they took the default
+    # depths 15 and 30, deeper than the 18 mm disc
     at, _ = app
     res = _v5("cam_profile_disc.png", "rotational")
     res["features"] = res["features"] + ["Reamed_Hole", "Bore"]
-    res["feature_sizes"].update({"Reamed_Hole": [{"diameter_mm": 20.0}], "Bore": [{"diameter_mm": 20.0}]})
+    res["feature_sizes"]["Reamed_Hole"] = [{"diameter_mm": 20.0}]      # Bore: no size read at all
     _extract(at, monkeypatch, res, "cam_profile_disc.png")
     n = lambda k: at.number_input(key=k).value  # noqa: E731
     thickness = n("dim_depth")

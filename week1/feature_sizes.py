@@ -120,15 +120,16 @@ def below_stock(feature: str, reads: list, stock_diameter: float = None) -> list
 
 # Drafting convention: a hole whose callout gives no depth goes through. The
 # same Ø20 H7 THRU bore can be read as Hole, Reamed_Hole and Bore, with THRU
-# kept only on the boxed Hole; the other two must not fall back to a default depth.
+# kept only on the boxed Hole (and maybe no size at all on the Bore); none of
+# them may fall back to a default depth, which can exceed the part (30 on 18).
 THROUGH_UNLESS_DEPTH = {"Hole", "Reamed_Hole", "Bore"}
 
 
 def from_drawing(feature: str, instances: list, through_depth: float = None) -> dict:
     """Instances read from a drawing -> one size for the feature: the most
     common value of each field. A THRU hole or slot takes the part's thickness
-    (through_depth) as its depth when no depth is written, and so does a hole,
-    reamed hole or bore whose Ø is written without a depth."""
+    (through_depth) as its depth when no depth is written, and so does any
+    hole, reamed hole or bore found on the drawing without a written depth."""
     out = {}
     keys = {k for k, _l, _d in size_fields(feature)}
     for src, dst in FROM_DRAWING.items():
@@ -140,7 +141,7 @@ def from_drawing(feature: str, instances: list, through_depth: float = None) -> 
             out[dst] = max(set(vals), key=lambda v: (vals.count(v), v))
     if "depth" in keys and "depth" not in out and through_depth:
         if any((i.get("size") or {}).get("through") for i in instances) or \
-                (feature in THROUGH_UNLESS_DEPTH and "diameter" in out):
+                feature in THROUGH_UNLESS_DEPTH:
             out["depth"] = float(through_depth)
     return out
 
