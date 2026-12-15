@@ -15,6 +15,7 @@
 # Charts follow one palette (validated for colour-vision deficiency) and one Plotly
 # template; every chart has a single y-scale.
 
+import hashlib
 import html
 import json
 import os
@@ -297,14 +298,54 @@ def load_benchmarks():
         out["parts"], out["success_pct"] = s["total"], s["success_rate_pct"]
     except Exception:
         pass
-    try:
-        with open(os.path.join(DATA_DIR, "vlm_eval_results.json"), encoding="utf-8") as fh:
-            s = json.load(fh)["summary"]
-        best_mode = max(("geometry", "annotation", "union"), key=lambda m: s.get(m, {}).get("f1", 0))
-        out["vlm_f1"], out["vlm_drawings"] = s[best_mode]["f1"] * 100, s[best_mode]["drawings"]
-    except Exception:
-        pass
+    # Drawing extraction: one entry per provider evaluated (data/vlm_eval_results*.json)
+    out["vlm"] = []
+    for fname in ("vlm_eval_results_anthropic.json", "vlm_eval_results.json"):
+        try:
+            with open(os.path.join(DATA_DIR, fname), encoding="utf-8") as fh:
+                d = json.load(fh)
+            s = d["summary"]
+            modes = [m for m in ("geometry", "annotation", "union") if s.get(m, {}).get("drawings")]
+            best = max(modes, key=lambda m: s[m]["f1"])
+            out["vlm"].append({"model": d.get("model") or "", "mode": best,
+                               "f1": s[best]["f1"] * 100, "drawings": s[best]["drawings"],
+                               "instances": s[best].get("instances")})
+        except Exception:
+            pass
     return out
+
+
+def model_label(model_id):
+    """claude-opus-5-5 -> Claude Opus 5.5; qwen/qwen3.8-27b -> Qwen 3.8 27B."""
+    m = (model_id or "").split("/")[-1]
+    if m.startswith("claude-"):
+        parts = m.split("-")[1:]
+        fam = parts[0].capitalize()
+        ver = ".".join(p for p in parts[1:] if p.isdigit())
+        return f"Claude {fam} {ver}".strip()
+    if m.startswith("qwen"):
+        return "Qwen " + m[4:].replace("-", " ").upper()
+    return m or "model"
+
+
+def drawing_kpi_tiles(bench):
+    """KPI tiles for drawing reading: best model's F1 (others in the note) and
+    instance counting, if the evaluation located features."""
+    runs = sorted(bench.get("vlm") or [], key=lambda r: -r["f1"])
+    if not runs:
+        return []
+    top = runs[0]
+    note = f"{model_label(top['model'])}, {'2 passes' if top['mode'] == 'union' else '1 pass'}"
+    if len(runs) > 1:
+        note += " · " + " · ".join(f"{model_label(r['model'])} {r['f1']:.1f}%" for r in runs[1:])
+    tiles = [("Drawing feature F1", f"{top['f1']:.1f}%", note)]
+    inst = top.get("instances") or {}
+    loc = inst.get("loc") or {}
+    if loc.get("tp") is not None and (loc.get("tp", 0) + loc.get("fn", 0)):
+        iou = inst.get("mean_iou")
+        tiles.append(("Features located", f"{loc['tp']}/{loc['tp'] + loc['fn']}",
+                      f"boxed on {top['drawings']} drawings" + (f" · IoU {iou:.2f}" if iou is not None else "")))
+    return tiles
 
 
 # ── HTML fragments ────────────────────────────────────────────
@@ -530,20 +571,30 @@ def make_pareto_charts(data_list, best_route_name, key_prefix):
     return True
 
 
-def make_drawing_overlay(image, instances, orig_size, n_passes):
+def make_drawing_overlay(image, instances, orig_size, n_passes, tile_lines=None):
     """The drawing with one box per located feature instance. image: PIL image
-    of the drawing; boxes are in original-image pixels (orig_size)."""
+    of the drawing; boxes are in orig_size pixels. tile_lines: (xs, ys) where
+    the tiles of a tiled read meet, drawn as dotted guides."""
     W, H = orig_size
     shown = image.copy()
     shown.thumbnail((1400, 1400))          # display copy; axes stay in original pixels
     fig = go.Figure()
     fig.add_layout_image(dict(source=shown, xref="x", yref="y", x=0, y=0, sizex=W, sizey=H,
                               xanchor="left", yanchor="top", sizing="stretch", layer="below"))
+    if tile_lines:
+        xs, ys = tile_lines
+        for x in xs:
+            fig.add_shape(type="line", x0=x, x1=x, y0=0, y1=H, layer="above",
+                          line=dict(color=NEUTRAL, width=1, dash="dot"))
+        for y in ys:
+            fig.add_shape(type="line", x0=0, x1=W, y0=y, y1=y, layer="above",
+                          line=dict(color=NEUTRAL, width=1, dash="dot"))
     # Holes sit inside counterbores / countersinks: label holes below-right and
     # everything else above-left, so concentric labels do not collide.
     labels = {"hole": ([], [], []), "other": ([], [], [])}
     # Larger boxes first, so a hole drawn inside its counterbore stays on top
     # and can still be hovered; legend order stays fixed by legendrank.
+    instances = instances or {}
     items = [(feat, k, inst) for feat in INSTANCE_FEATURES
              for k, inst in enumerate(instances.get(feat, []), start=1)]
     items.sort(key=lambda t: -(t[2]["box"][2] - t[2]["box"][0]) * (t[2]["box"][3] - t[2]["box"][1]))
@@ -551,6 +602,8 @@ def make_drawing_overlay(image, instances, orig_size, n_passes):
     for feat, k, inst in items:
         x0, y0, x1, y1 = inst["box"]
         agreed = inst.get("passes", 1) >= n_passes
+        seen = (f"seen in {inst.get('passes', 1)}/{n_passes} passes{'' if agreed else ' · verify'}"
+                if n_passes > 1 else "single reading pass")
         # extra vertices along each side: hovering anywhere on an outline picks
         # the nearest box, so a hole and its counterbore are both reachable
         t = [i / 6 for i in range(6)]
@@ -561,8 +614,7 @@ def make_drawing_overlay(image, instances, orig_size, n_passes):
             line=dict(color=INSTANCE_COLORS[feat], width=2, dash="solid" if agreed else "dash"),
             name=f"{feat} ({len(instances[feat])})", legendgroup=feat,
             showlegend=feat not in in_legend, legendrank=INSTANCE_FEATURES.index(feat),
-            hovertemplate=(f"<b>{feat} {k}</b><br>seen in {inst.get('passes', 1)}/{n_passes} passes"
-                           f"{'' if agreed else ' · verify'}<br>"
+            hovertemplate=(f"<b>{feat} {k}</b><br>{seen}<br>"
                            f"x {x0:.0f}–{x1:.0f}, y {y0:.0f}–{y1:.0f} px<extra></extra>")))
         in_legend.add(feat)
         pos, (lx, ly) = ("hole", (x1, y1)) if feat == "Hole" else ("other", (x0, y0))
@@ -570,44 +622,98 @@ def make_drawing_overlay(image, instances, orig_size, n_passes):
         labels[pos][1].append(ly)
         labels[pos][2].append(f"{INSTANCE_ABBR[feat]}{k}")
     for pos, (lx, ly, lt) in labels.items():
-        fig.add_trace(go.Scatter(x=lx, y=ly, mode="text", text=lt,
-                                 textposition="bottom right" if pos == "hole" else "top right",
-                                 textfont=dict(color=INK, size=10), hoverinfo="skip", showlegend=False))
+        if lt:
+            fig.add_trace(go.Scatter(x=lx, y=ly, mode="text", text=lt,
+                                     textposition="bottom right" if pos == "hole" else "top right",
+                                     textfont=dict(color=INK, size=10), hoverinfo="skip", showlegend=False))
     fig.update_xaxes(range=[0, W], visible=False, constrain="domain")
     fig.update_yaxes(range=[H, 0], visible=False, scaleanchor="x", scaleratio=1, constrain="domain")
-    fig.update_layout(height=560, margin=dict(l=0, r=0, t=36, b=0), plot_bgcolor="white",
+    top = 36 if items else 0
+    fig.update_layout(height=int(min(620, max(320, 700 * H / W))) + top,       # follow the sheet's aspect
+                      margin=dict(l=0, r=0, t=top, b=0), plot_bgcolor="white",
                       legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
     return fig
 
 
-def render_drawing_review(info, image_bytes, key):
-    """Located features on the uploaded drawing + counts per pass."""
-    instances = info.get("instances") or {}
-    if not instances or not image_bytes:
+@st.cache_data(show_spinner=False, max_entries=8)
+def drawing_display_image(image_bytes, image_format):
+    """PNG of the drawing as the vision model sees it (PDF page 1 rendered),
+    with its size and the original size. Cached per upload."""
+    from image_feature_extractor import prepare_image
+    prepared = prepare_image(image_bytes, image_format)
+    return (prepared["bytes"], (prepared["width"], prepared["height"]),
+            (prepared["original_width"], prepared["original_height"]), prepared.get("from_pdf", False))
+
+
+def tile_seams(tiling):
+    """Where neighbouring tiles' cores meet (the middle of each overlap), in
+    box-frame pixels: the lines that split the sheet between tile reads."""
+    boxes = (tiling or {}).get("boxes") or []
+    def seams(lo_i, hi_i):
+        spans = sorted({(b[lo_i], b[hi_i]) for b in boxes})
+        return [(spans[i][1] + spans[i + 1][0]) / 2 for i in range(len(spans) - 1)]
+    return seams(0, 2), seams(1, 3)
+
+
+def render_drawing_review(info, upload, key):
+    """The uploaded drawing, with a box for every located feature once it has
+    been read, and the counts per reading pass. upload = {"bytes", "format", "name"}."""
+    if not upload or not upload.get("bytes"):
         return False
     try:
         from PIL import Image
         import io as _io
-        from image_feature_extractor import prepare_image
-        img_format = "pdf" if (info.get("image_info") or {}).get("from_pdf") else None
-        prepared = prepare_image(image_bytes, img_format)
-        image = Image.open(_io.BytesIO(prepared["bytes"]))
-    except Exception:
+        png, (w, h), orig, from_pdf = drawing_display_image(upload["bytes"], upload.get("format"))
+        image = Image.open(_io.BytesIO(png))
+    except Exception as e:
+        st.warning(f"Could not display {upload.get('name') or 'the drawing'}: {e}", icon=":material/warning:")
         return False
-    orig = (prepared["original_width"], prepared["original_height"])
-    # boxes are in original pixels; the prepared image may be smaller
-    sx, sy = prepared["width"] / orig[0], prepared["height"] / orig[1]
+    read = bool(info and info.get("success"))
+    instances = (info.get("instances") or {}) if read else {}
+    img_info = (info.get("image_info") or {}) if read else {}
+    # boxes are in the extractor's box frame (original pixels; the hi-res
+    # render for a tiled PDF); the display image may be smaller
+    fw, fh = img_info.get("box_frame") or orig
+    sx, sy = w / fw, h / fh
     scaled = {f: [{**i, "box": [i["box"][0] * sx, i["box"][1] * sy, i["box"][2] * sx, i["box"][3] * sy]}
                   for i in insts] for f, insts in instances.items()}
-    n_passes = max(info.get("passes_succeeded", 1), 1)
+    tiling = img_info.get("tiling")
+    lines = None
+    if tiling:
+        xs, ys = tile_seams(tiling)
+        lines = ([x * sx for x in xs], [y * sy for y in ys])
+    n_passes = max(info.get("passes_succeeded", 1), 1) if read else 1
 
     col_fig, col_tab = st.columns([2.3, 1])
     with col_fig:
-        show_chart(make_drawing_overlay(image, scaled, (prepared["width"], prepared["height"]), n_passes),
-                   key=f"overlay_{key}")
-        st.caption("Solid outline: found in every reading pass. Dashed: found in one pass only — check it.")
+        show_chart(make_drawing_overlay(image, scaled, (w, h), n_passes, lines), key=f"overlay_{key}")
+        notes = []
+        if not read:
+            notes.append(f"{upload.get('name') or 'Drawing'}"
+                         + (" (PDF page 1)" if from_pdf else "") + f" · {orig[0]}×{orig[1]} px. "
+                         "Click **Extract features** to read it and box every hole, slot and pocket.")
+        elif instances and n_passes > 1:
+            notes.append("Solid outline: found in every reading pass. Dashed: found in one pass only — check it.")
+        elif instances:
+            notes.append("Hover a box for the feature and its position.")
+        if tiling:
+            gc, gr = tiling.get("grid", [0, 0])
+            notes.append(f"Large sheet: read in {tiling.get('tiles')} full-resolution tiles ({gc}×{gr}) "
+                         "plus an overview; dotted lines mark where the tiles' shares meet.")
+        if read and not instances:
+            notes.append("No holes, slots or pockets were located on this drawing.")
+        for n in notes:
+            st.caption(n)
     with col_tab:
-        per_pass = {p["pass"]: p.get("counts") or {} for p in info.get("per_pass", []) if p.get("success")}
+        if not read:
+            st.markdown("**Counts**")
+            st.caption("Appear here after extraction.")
+            return True
+        # per-pass columns only for an untiled read (a tiled read has one per tile)
+        per_pass = ({} if tiling else
+                    {p["pass"]: p.get("counts") or {} for p in info.get("per_pass", []) if p.get("success")})
+        if len(per_pass) < 2:
+            per_pass = {}
         rows = []
         for feat in INSTANCE_FEATURES:
             if feat in instances or any(feat in c for c in per_pass.values()):
@@ -616,11 +722,17 @@ def render_drawing_review(info, image_bytes, key):
                     row[{"geometry": "Geom.", "annotation": "Annot."}.get(name, name)] = counts.get(feat, 0)
                 rows.append(row)
         st.markdown("**Counts**")
-        st.caption("Count = merged result; Geom. / Annot. = what each reading pass found.")
-        st.dataframe(rows, width="stretch", hide_index=True)
+        if per_pass:
+            st.caption("Count = merged result; Geom. / Annot. = what each reading pass found.")
+        if rows:
+            st.dataframe(rows, width="stretch", hide_index=True)
+        else:
+            st.caption("Nothing located.")
         model = info.get("model")
         if model:
-            st.caption(f"Read by `{model}`. Counts merge boxes that overlap across passes.")
+            st.caption(f"Read by `{model}`."
+                       + (" Counts merge boxes that overlap across passes." if per_pass else "")
+                       + (" Features cut by a tile edge are joined." if tiling else ""))
     return True
 
 
@@ -670,15 +782,30 @@ with st.sidebar:
     else:
         uploaded_image = st.file_uploader("Engineering drawing (PNG, JPG or PDF)",
                                           type=["png", "jpg", "jpeg", "pdf"])
+        # The drawing is kept from the moment it is uploaded, so it shows on the
+        # dashboard before extraction; a new file clears the old file's results.
+        if uploaded_image is None:
+            if st.session_state.pop("upload", None):
+                for _k in ("extraction_result", "prefilled_fields"):
+                    st.session_state.pop(_k, None)
+        else:
+            _bytes = uploaded_image.getvalue()
+            _sha = hashlib.sha256(_bytes).hexdigest()
+            if (st.session_state.get("upload") or {}).get("sha") != _sha:
+                st.session_state["upload"] = {
+                    "bytes": _bytes, "sha": _sha, "name": uploaded_image.name,
+                    "format": ("pdf" if uploaded_image.name.lower().endswith(".pdf")
+                               else uploaded_image.type.split("/")[-1])}
+                for _k in ("extraction_result", "prefilled_fields", "confirmed_features"):
+                    st.session_state.pop(_k, None)
         if uploaded_image is not None:
             if st.button("Extract features", icon=":material/document_scanner:", width="stretch"):
+                upload = st.session_state["upload"]
                 with st.spinner("Reading the drawing with the vision model…"):
                     from image_feature_extractor import extract_features_from_image
-                    img_bytes = uploaded_image.getvalue()
-                    img_format = uploaded_image.type.split("/")[-1]
-                    extraction_info = extract_features_from_image(img_bytes, image_format=img_format)
+                    extraction_info = extract_features_from_image(upload["bytes"],
+                                                                  image_format=upload["format"])
                 st.session_state["extraction_result"] = extraction_info
-                st.session_state["uploaded_image_bytes"] = img_bytes
                 st.session_state["confirmed_features"] = extraction_info["features"]
                 # Title block / dimensions -> sidebar inputs (applied on the next run)
                 prefill, filled = {}, []
@@ -720,17 +847,27 @@ with st.sidebar:
                                icon=":material/warning:")
 
                 with st.expander("Extraction details", icon=":material/info:"):
-                    st.caption("Confidence reflects how well the two reading passes agree"
-                               + (f"; the model itself reported '{extraction_info['model_confidence']}'"
-                                  if extraction_info.get("model_confidence") else "") + ".")
+                    _n_req = extraction_info.get("passes_requested", 2)
+                    if _n_req > 1:
+                        st.caption("Confidence reflects how well the reading passes agree"
+                                   + (f"; the model itself reported '{extraction_info['model_confidence']}'"
+                                      if extraction_info.get("model_confidence") else "") + ".")
+                    else:
+                        st.caption("One reading pass: confidence is the model's own rating.")
                     info_bits = []
                     if extraction_info.get("part_type"):
                         info_bits.append(f"Part type: **{extraction_info['part_type']}**")
                     img_info = extraction_info.get("image_info") or {}
                     if img_info:
                         src = "PDF page 1" if img_info.get("from_pdf") else "Image"
-                        info_bits.append(f"{src} sent at {img_info['width']}×{img_info['height']} px "
-                                         f"({img_info['size_kb']} KB)")
+                        if img_info.get("tiling"):
+                            _t = img_info["tiling"]
+                            info_bits.append(f"{src} at {img_info['box_frame'][0]}×{img_info['box_frame'][1]} px, "
+                                             f"read as {_t['tiles']} tiles of {_t['tile_px']} px + an overview "
+                                             f"({_t['succeeded']}/{_t['tiles']} tiles read)")
+                        elif img_info.get("width"):
+                            info_bits.append(f"{src} sent at {img_info['width']}×{img_info['height']} px "
+                                             f"({img_info.get('size_kb', '?')} KB)")
                     if extraction_info.get("model"):
                         info_bits.append(f"Model: `{extraction_info['model']}`")
                     if extraction_info.get("counts"):
@@ -746,12 +883,18 @@ with st.sidebar:
                     n_pass = extraction_info.get("passes_succeeded", 0)
                     evidence = extraction_info.get("evidence") or {}
                     if agreement and n_pass:
-                        st.markdown(f"**Pass agreement** ({n_pass} passes: geometry + annotation, union)")
+                        if extraction_info.get("tiled"):
+                            _how = f"{n_pass} pass{'es' if n_pass > 1 else ''} per tile, tiles merged"
+                        else:
+                            _names = [p["pass"] for p in extraction_info.get("per_pass", []) if p.get("success")]
+                            _how = (" + ".join(_names) + ", union") if len(_names) > 1 else f"{_names[0]} pass" if _names else ""
+                        st.markdown(f"**Features found** ({_how})" if n_pass == 1 else f"**Pass agreement** ({_how})")
                         counts = extraction_info.get("counts") or {}
                         st.dataframe([{"Feature": f,
                                        "Count": str(counts[f]) if f in counts else "—",
-                                       "Passes": f"{agreement.get(f, 0)}/{n_pass}",
-                                       "Status": "Agreed" if agreement.get(f, 0) == n_pass else "Verify",
+                                       **({"Passes": f"{agreement.get(f, 0)}/{n_pass}",
+                                           "Status": "Agreed" if agreement.get(f, 0) >= n_pass else "Verify"}
+                                          if n_pass > 1 else {}),
                                        "Evidence": " | ".join(evidence.get(f, []))}
                                       for f in extraction_info["features"]],
                                      width="stretch", hide_index=True)
@@ -835,22 +978,20 @@ if not run_btn:
              ("Precedence rules", len(PRECEDENCE_EDGES), "enforced by the FSM")]
     if "parts" in bench:
         tiles.append(("Benchmark parts", bench["parts"], f"{bench['success_pct']:g}% planned end to end"))
-    if "vlm_f1" in bench:
-        tiles.append(("Drawing extraction F1", f"{bench['vlm_f1']:.1f}%",
-                      f"on {bench['vlm_drawings']} labelled drawings"))
+    tiles += drawing_kpi_tiles(bench)
     for col, t in zip(st.columns(len(tiles)), tiles):
         col.markdown(kpi_tile(*t), unsafe_allow_html=True)
 
-    _ex = st.session_state.get("extraction_result")
-    if (input_method == "Upload drawing" and _ex and _ex.get("success") and _ex.get("instances")):
+    if input_method == "Upload drawing" and st.session_state.get("upload"):
         st.markdown('<div class="section">Drawing review</div>', unsafe_allow_html=True)
-        render_drawing_review(_ex, st.session_state.get("uploaded_image_bytes"), "landing")
+        render_drawing_review(st.session_state.get("extraction_result"), st.session_state["upload"], "landing")
 
     st.markdown('<div class="section">How a plan is produced</div>', unsafe_allow_html=True)
     stages = [
-        ("Read the drawing", "A vision model reads the drawing twice — geometry and annotations — "
-                             "and keeps the union, with per-feature evidence, the title block, and "
-                             "a located box for every hole, slot or pocket."),
+        ("Read the drawing", "A vision model reads the drawing — Claude in one pass, Qwen in two "
+                             "(geometry and annotations, union) — with per-feature evidence, the title "
+                             "block, and a located box for every hole, slot or pocket. Large sheets "
+                             "are read as full-resolution tiles and the boxes merged."),
         ("Build routes", "The dynamic route builder maps features to operations and groups them "
                          "by machine; the LLM planner proposes an additional route."),
         ("Validate", f"A finite-state machine checks every step against {len(PRECEDENCE_EDGES)} "
@@ -1023,8 +1164,7 @@ with st.expander("Feature → operation mapping", icon=":material/account_tree:"
 
 st.write("")
 _ex = st.session_state.get("extraction_result")
-show_drawing_tab = bool(input_method == "Upload drawing" and _ex and _ex.get("success")
-                        and _ex.get("instances") and st.session_state.get("uploaded_image_bytes"))
+show_drawing_tab = bool(input_method == "Upload drawing" and st.session_state.get("upload"))
 _tabs = st.tabs([
     ":material/schedule: Time & cost", ":material/scatter_plot: Trade-offs",
     ":material/model_training: Optimizer", ":material/fact_check: Validation"]
@@ -1172,4 +1312,4 @@ with tab_val:
 
 if show_drawing_tab:
     with _tabs[4]:
-        render_drawing_review(_ex, st.session_state.get("uploaded_image_bytes"), "results")
+        render_drawing_review(_ex, st.session_state.get("upload"), "results")
