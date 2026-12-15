@@ -359,10 +359,25 @@ def kpi_tile(label, value, note=""):
             + (f'<div class="kpi-note">{esc(note)}</div>' if note else "") + "</div>")
 
 
+def drawing_reader():
+    """(provider, model) that reads uploaded drawings: VLM_PROVIDER in week6/.env
+    or the shell (groq by default). The planner LLM is separate (Groq)."""
+    import image_feature_extractor as ife
+    provider = (os.getenv("VLM_PROVIDER") or "groq").strip().lower()
+    if provider == "anthropic":
+        return provider, os.getenv("ANTHROPIC_VISION_MODEL", ife.ANTHROPIC_VISION_MODEL)
+    return provider, ife.VISION_MODEL
+
+
 def render_header():
     badges = []
     if LLM_MODEL:
-        badges.append(f'<span class="badge">LLM · <b>{esc(LLM_MODEL.split("/")[-1])}</b></span>')
+        badges.append(f'<span class="badge">Planner · <b>{esc(LLM_MODEL.split("/")[-1])}</b></span>')
+    try:
+        _prov, _vm = drawing_reader()
+        badges.append(f'<span class="badge">Drawing reader · <b>{esc(_vm.split("/")[-1])}</b></span>')
+    except Exception:
+        pass
     badges.append('<span class="badge">Optimizer · <b>NSGA-II</b></span>')
     badges.append(f'<span class="badge">v{APP_VERSION}</span>')
     st.markdown(
@@ -824,7 +839,8 @@ with st.sidebar:
                 with st.spinner("Reading the drawing with the vision model…"):
                     from image_feature_extractor import extract_features_from_image
                     extraction_info = extract_features_from_image(upload["bytes"],
-                                                                  image_format=upload["format"])
+                                                                  image_format=upload["format"],
+                                                                  provider=drawing_reader()[0])
                 st.session_state["extraction_result"] = extraction_info
                 st.session_state["confirmed_features"] = extraction_info["features"]
                 # Title block / dimensions -> sidebar inputs (applied on the next run)

@@ -9,7 +9,7 @@ Department of Mechanical Engineering, IIT Kharagpur · Supervised by Prof. Sankh
 
 ## 📌 Project Status
 
-**Weeks 1–6 Complete** | 241/241 Tests Passing | 200/200 Parts Planned | Interactive UI Live
+**Weeks 1–6 Complete** | 243/243 Tests Passing | 200/200 Parts Planned | Interactive UI Live
 
 | Week   | Module                                                  | Status      |
 | ------ | -------------------------------------------------------- | ----------- |
@@ -487,7 +487,7 @@ $env:STREAMLIT_BROWSER_GATHER_USAGE_STATS="false"
 streamlit run app.py
 ```
 
-To read drawings with Claude instead of Groq, set `VLM_PROVIDER=anthropic` (in the shell or in `week6/.env`) and sign in with `ant auth login`, or set `ANTHROPIC_API_KEY`. The LLM planner still uses Groq.
+To read drawings with Claude instead of Groq, set `VLM_PROVIDER=anthropic` (in the shell or in `week6/.env`) and sign in with `ant auth login`, or set `ANTHROPIC_API_KEY`. The LLM planner still uses Groq. The header shows both: **Planner** (the route LLM) and **Drawing reader** (the vision model). Restart the dashboard after changing `.env`.
 
 **Run the full pipeline on the dataset:**
 
@@ -538,8 +538,8 @@ python final_report.py
 | Week 4 — FSM states & NSGA-II evolution     | 13    | ✅ All Passing |
 | Week 5 — Self-Correction                    | 12    | ✅ All Passing |
 | Week 6 — End-to-end 200-part benchmark      | 4     | ✅ All Passing |
-| Week 6 — Dashboard drawing review (upload, PDF, tiles, results page, KPIs) | 8 | ✅ All Passing |
-| **Total**                                   | **241**| **✅ All Passing** |
+| Week 6 — Dashboard drawing review (upload, PDF, tiles, results page, KPIs, drawing reader) | 10 | ✅ All Passing |
+| **Total**                                   | **243**| **✅ All Passing** |
 
 All tests run offline: the Groq and Anthropic clients, the vision model and the LLM planner are replaced by stubs.
 
@@ -555,7 +555,7 @@ All tests run offline: the Groq and Anthropic clients, the vision model and the 
 | Dataset                        | 200 parts across 19 realistic manufacturing archetypes |
 | Optimization objectives        | 3 — Time, Cost, Energy (NSGA-II, 30 generations)     |
 | Pipeline success              | 200 / 200 parts (FSM-accepted + feature-complete)    |
-| Tests                         | 241 / 241 passing                                    |
+| Tests                         | 243 / 243 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq; Claude as an alternative VLM   |
 | VLM feature extraction        | F1 95.0 % (Qwen, 2 passes) / 99.3 % (Claude, 1 pass) on 19 labelled drawings; title block 100 % |

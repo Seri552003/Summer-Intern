@@ -188,3 +188,27 @@ def test_drawing_is_shown_on_the_results_page(app):
     keys = [c.proto.id for c in at.get("plotly_chart")]
     assert any(k.endswith("overlay_results") for k in keys)      # on the page, not in a tab
     assert [t.label for t in at.tabs][-1].endswith("Validation")
+
+
+@pytest.mark.parametrize("provider, model", [(None, "qwen3.8-27b"), ("anthropic", "claude-opus-5-5")])
+def test_header_names_the_drawing_reader_and_extract_uses_it(monkeypatch, provider, model):
+    if provider:
+        monkeypatch.setenv("VLM_PROVIDER", provider)
+    else:
+        monkeypatch.delenv("VLM_PROVIDER", raising=False)
+    planner = types.ModuleType("llm_planner")
+    planner.generate_process_plan = lambda *a, **k: {"success": False, "steps": []}
+    planner.MODEL = "qwen/qwen3.8-27b"
+    monkeypatch.setitem(sys.modules, "llm_planner", planner)
+    seen = []
+    monkeypatch.setattr(ife, "extract_features_from_image",
+                        lambda b, image_format=None, **kw: seen.append(kw.get("provider"))
+                        or _fake_result("flange_plate.png"))
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.run()
+    html = " ".join(m.value for m in at.markdown)
+    assert f"Drawing reader · <b>{model}</b>" in html
+    assert "Planner · <b>qwen3.8-27b</b>" in html
+    at.file_uploader[0].set_value(("flange_plate.png", _png("flange_plate.png"), "image/png")).run()
+    _extract(at)
+    assert seen == [provider or "groq"]
