@@ -210,6 +210,28 @@ def test_one_bore_read_as_hole_reamed_hole_and_bore_goes_through_the_part(app, m
     assert n("fs_Hole_depth") == n("fs_Reamed_Hole_depth") == n("fs_Bore_depth") == thickness
 
 
+def test_a_hole_listed_by_name_only_takes_the_one_diameter_read(app, monkeypatch):
+    # another run read no Ø for Reamed_Hole or Bore: they defaulted to Ø8 and
+    # Ø20 although the drawing has one hole, the boxed Ø20 H7 THRU
+    at, _ = app
+    res = _v5("cam_profile_disc.png", "rotational")
+    res["features"] = res["features"] + ["Reamed_Hole", "Bore"]
+    _extract(at, monkeypatch, res, "cam_profile_disc.png")
+    n = lambda k: at.number_input(key=k).value  # noqa: E731
+    assert n("fs_Reamed_Hole_diameter") == n("fs_Bore_diameter") == n("fs_Hole_diameter") == 20.0
+    assert n("fs_Reamed_Hole_depth") == n("dim_depth")
+
+
+def test_holes_of_different_sizes_keep_their_own_or_default_diameter(app, monkeypatch):
+    at, _ = app
+    res = _v5("cam_profile_disc.png", "rotational")
+    res["features"] = res["features"] + ["Reamed_Hole", "Bore"]
+    res["feature_sizes"]["Bore"] = [{"diameter_mm": 30.0}]              # two different holes
+    _extract(at, monkeypatch, res, "cam_profile_disc.png")
+    n = lambda k: at.number_input(key=k).value  # noqa: E731
+    assert (n("fs_Hole_diameter"), n("fs_Bore_diameter"), n("fs_Reamed_Hole_diameter")) == (20.0, 30.0, 8.0)
+
+
 def test_a_written_depth_is_kept_and_other_features_are_not_made_through():
     assert fs.from_drawing("Bore", [{"size": {"diameter_mm": 20.0, "depth_mm": 12.0}}], 18.0) == \
         {"diameter": 20.0, "depth": 12.0}

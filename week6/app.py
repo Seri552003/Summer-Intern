@@ -337,6 +337,14 @@ def feature_size_prefill(extraction, stock_depth=None, stock_length=None) -> dic
         form = fs.drawing_form(f, (extraction.get("instances") or {}).get(f) or [])
         if form:
             out[f"form_{f}"] = form
+    # one hole is often listed under several names (Ø20 H7 THRU: Hole, Reamed_Hole,
+    # Bore) with the Ø read for only one: the others take that Ø, not a default
+    found = extraction.get("features") or []
+    holes = [f for f in ("Hole", "Reamed_Hole", "Bore") if f in found]
+    read_dia = [out[f"fs_{f}_diameter"] for f in holes if f"fs_{f}_diameter" in out]
+    if read_dia and len(set(read_dia)) == 1:
+        for f in holes:
+            out.setdefault(f"fs_{f}_diameter", read_dia[0])
     # a keyway in a hub runs the hub's full length when no length is written
     if out.get("form_Keyway") == "internal" and "fs_Keyway_length" not in out and stock_length:
         out["fs_Keyway_length"] = float(stock_length)
