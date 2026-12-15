@@ -1182,14 +1182,15 @@ with st.expander("Feature → operation mapping", icon=":material/account_tree:"
                    "Operations": " → ".join(FEATURE_TO_OPERATIONS[f]["alternatives"][0])}
                   for f in features], width="stretch", hide_index=True)
 
+# The uploaded drawing, on the results page itself (not hidden in a tab)
+if input_method == "Upload drawing" and st.session_state.get("upload"):
+    st.markdown('<div class="section">Drawing review</div>', unsafe_allow_html=True)
+    render_drawing_review(st.session_state.get("extraction_result"), st.session_state["upload"], "results")
+
 st.write("")
-_ex = st.session_state.get("extraction_result")
-show_drawing_tab = bool(input_method == "Upload drawing" and st.session_state.get("upload"))
-_tabs = st.tabs([
+tab_cost, tab_trade, tab_opt, tab_val = st.tabs([
     ":material/schedule: Time & cost", ":material/scatter_plot: Trade-offs",
-    ":material/model_training: Optimizer", ":material/fact_check: Validation"]
-    + ([":material/draw: Drawing"] if show_drawing_tab else []))
-tab_cost, tab_trade, tab_opt, tab_val = _tabs[:4]
+    ":material/model_training: Optimizer", ":material/fact_check: Validation"])
 
 # ── Tab: time & cost ──────────────────────────────────────────
 with tab_cost:
@@ -1329,7 +1330,3 @@ with tab_val:
     st.markdown('<div class="section">FSM trace — selected route</div>', unsafe_allow_html=True)
     render_fsm_trace(best["steps"])
 
-
-if show_drawing_tab:
-    with _tabs[4]:
-        render_drawing_review(_ex, st.session_state.get("upload"), "results")

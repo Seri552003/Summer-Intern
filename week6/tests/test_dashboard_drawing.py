@@ -177,3 +177,14 @@ def test_tile_candidates_are_drawn_but_not_counted(app):
     assert "1 dotted box: found in a tile but not on the overview" in _captions(at)
     names = [t.get("name") for t in json.loads(at.get("plotly_chart")[0].proto.spec)["data"]]
     assert "Hole · check (1)" in names
+
+
+def test_drawing_is_shown_on_the_results_page(app):
+    at, _fake, _calls = app
+    at.file_uploader[0].set_value(("flange_plate.png", _png("flange_plate.png"), "image/png")).run()
+    _extract(at)
+    next(b for b in at.button if "Generate" in b.label).click().run()
+    assert not at.exception
+    keys = [c.proto.id for c in at.get("plotly_chart")]
+    assert any(k.endswith("overlay_results") for k in keys)      # on the page, not in a tab
+    assert [t.label for t in at.tabs][-1].endswith("Validation")

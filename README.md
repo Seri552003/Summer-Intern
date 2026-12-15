@@ -9,7 +9,7 @@ Department of Mechanical Engineering, IIT Kharagpur · Supervised by Prof. Sankh
 
 ## 📌 Project Status
 
-**Weeks 1–6 Complete** | 240/240 Tests Passing | 200/200 Parts Planned | Interactive UI Live
+**Weeks 1–6 Complete** | 241/241 Tests Passing | 200/200 Parts Planned | Interactive UI Live
 
 | Week   | Module                                                  | Status      |
 | ------ | -------------------------------------------------------- | ----------- |
@@ -280,7 +280,7 @@ The selected route is run through an explicit finite-state machine (see [FSM Val
 
 The sidebar is organised in three steps: **Drawing & features** (upload a PNG / JPG / PDF drawing and extract, or select features manually), **Planning** (Route only / Full analysis, machine strategy) and **Part** (material, tolerance, batch size, dimensions; pre-filled from the drawing's title block). The landing page shows the system's key figures (live from the code and the benchmark files) and the five pipeline stages. The figures include drawing-reading accuracy for both vision models (feature F1, and features counted and located). As soon as a drawing is uploaded, a **Drawing review** section shows it. After **Extract features**, the review adds an outline around each located hole, slot, pocket and so on, plus the counts. Uploading another file clears the previous file's results.
 
-A generated plan opens with a KPI row (cycle time, unit cost, energy, efficiency, changeovers) and the **optimal operation sequence**: numbered steps colour-coded by machine (lathe, milling, lathe-or-mill, any machine; changeovers dashed), plus completeness and FSM verdicts. Details are in four tabs, plus a fifth **Drawing** tab (the drawing review) when a drawing was uploaded:
+A generated plan opens with a KPI row (cycle time, unit cost, energy, efficiency, changeovers) and the **optimal operation sequence**: numbered steps colour-coded by machine (lathe, milling, lathe-or-mill, any machine; changeovers dashed), plus completeness and FSM verdicts. When a drawing was uploaded, the **drawing review** (drawing, boxes, counts) follows directly on the page. Details are in four tabs:
 
 - **Time & cost** — cycle-time components (machining, tool changes, position changes, changeover), where each setup change occurs, per-operation detail, a unit-cost waterfall (machining → setup → changeover → batch discount → unit cost) and normalised agent scores.
 - **Trade-offs** — Pareto front in 2D (time vs cost, marker size = energy) and 3D, small-multiple bar charts comparing routes on each objective, and a route table in which routes that differ only in step order are grouped.
@@ -538,8 +538,8 @@ python final_report.py
 | Week 4 — FSM states & NSGA-II evolution     | 13    | ✅ All Passing |
 | Week 5 — Self-Correction                    | 12    | ✅ All Passing |
 | Week 6 — End-to-end 200-part benchmark      | 4     | ✅ All Passing |
-| Week 6 — Dashboard drawing review (upload, PDF, tiles, KPIs) | 7 | ✅ All Passing |
-| **Total**                                   | **240**| **✅ All Passing** |
+| Week 6 — Dashboard drawing review (upload, PDF, tiles, results page, KPIs) | 8 | ✅ All Passing |
+| **Total**                                   | **241**| **✅ All Passing** |
 
 All tests run offline: the Groq and Anthropic clients, the vision model and the LLM planner are replaced by stubs.
 
@@ -555,7 +555,7 @@ All tests run offline: the Groq and Anthropic clients, the vision model and the 
 | Dataset                        | 200 parts across 19 realistic manufacturing archetypes |
 | Optimization objectives        | 3 — Time, Cost, Energy (NSGA-II, 30 generations)     |
 | Pipeline success              | 200 / 200 parts (FSM-accepted + feature-complete)    |
-| Tests                         | 240 / 240 passing                                    |
+| Tests                         | 241 / 241 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq; Claude as an alternative VLM   |
 | VLM feature extraction        | F1 95.0 % (Qwen, 2 passes) / 99.3 % (Claude, 1 pass) on 19 labelled drawings; title block 100 % |
