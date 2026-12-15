@@ -112,3 +112,87 @@ def test_plan_uses_the_entered_sizes_and_counts(app):
     next(b for b in at.button if "Generate" in b.label).click().run()
     assert {j["feature"]: j for j in seen[-1]["job"]}["Hole"]["count"] == 1
     assert _cycle_time(at) < t6                                    # one hole is quicker than six
+
+
+# ── prompt version 5: keyway form, other features' sizes, outer size from scale ──
+
+def _v5(name, part_type, dimensions=None):
+    """A fake prompt-v5 extraction from the label: keyway forms, the other
+    features' written sizes, view outlines and the outer size from scale."""
+    res = _with_sizes(name)
+    lab = LABELS[name]
+    res["feature_sizes"] = {}
+    for t in lab.get("feature_sizes", []):
+        res["feature_sizes"].setdefault(t["names"][0], []).append(dict(t["size"]))
+    res["views"] = [{"name": "view", "box": b} for b in lab["views"]]
+    res["part_type"] = part_type
+    res["dimensions"] = dimensions or {}
+    circles = {f: [{**i, "box": min(LABELS[name]["instances"][f][k]["boxes"],
+                                    key=lambda b: abs((b[2] - b[0]) - (b[3] - b[1])))}
+                   for k, i in enumerate(v)] if f in ife._CIRCLE_REFS else v
+               for f, v in res["instances"].items()}
+    res["estimated_dimensions"] = ife.estimate_envelope(circles, res["views"], res["dimensions"], part_type)
+    return res
+
+
+def _extract(at, monkeypatch, result, name):
+    monkeypatch.setattr(ife, "extract_features_from_image", lambda *a, **k: result)
+    at.file_uploader[0].set_value((name, _png(name), "image/png")).run()
+    next(b for b in at.button if "Extract" in b.label).click().run()
+    assert not at.exception
+
+
+def test_cam_keyway_in_a_bore_is_broached_and_the_outer_size_is_measured(app, monkeypatch):
+    at, seen = app
+    _extract(at, monkeypatch, _v5("cam_profile_disc.png", "rotational"), "cam_profile_disc.png")
+    n = lambda k: at.number_input(key=k).value  # noqa: E731
+    assert at.selectbox(key="form_Keyway").value == "internal"
+    # nothing about the outer size is written: measured with the Ø20 bore as the scale
+    assert n("dim_diameter") == pytest.approx(87.4, abs=0.5) and n("dim_depth") == pytest.approx(18, abs=0.5)
+    assert (n("fs_Contour_3D_length"), n("fs_Contour_3D_width")) == pytest.approx((87.4, 72.6), abs=0.5)
+    assert n("fs_Keyway_length") == pytest.approx(18, abs=0.5)        # a hub keyway runs the hub's length
+    assert any("scale" in i.value and "estimate" in i.value for i in at.info)
+    next(b for b in at.button if "Generate" in b.label).click().run()
+    assert not at.exception
+    job = {j["feature"]: j for j in seen[-1]["job"]}
+    assert job["Keyway"]["ops"] == ["Keyway Broaching"]
+    assert any("Keyway Broaching" in (m.value or "") for m in at.markdown)
+
+
+def test_keyed_shaft_step_size_and_rounded_keyway(app, monkeypatch):
+    at, seen = app
+    res = _v5("keyed_shaft.png", "rotational", {"diameter_mm": 40.0, "length_mm": 150.0})
+    _extract(at, monkeypatch, res, "keyed_shaft.png")
+    n = lambda k: at.number_input(key=k).value  # noqa: E731
+    assert at.selectbox(key="form_Keyway").value == "rounded"
+    assert (n("dim_diameter"), n("dim_length")) == (40.0, 150.0)          # written
+    assert n("fs_Step_diameter") == 30.0                                  # "Ø30 h6"
+    assert (n("fs_Keyway_width"), n("fs_Keyway_depth"), n("fs_Keyway_length")) == (10.0, 5.0, 40.0)
+    next(b for b in at.button if "Generate" in b.label).click().run()
+    job = {j["feature"]: j for j in seen[-1]["job"]}
+    assert job["Keyway"]["ops"] == ["Slot Milling"] and job["Keyway"]["dims"]["cutter"] == 10.0
+    assert job["Step"]["dims"]["depth"] == 5.0                           # (40 - 30) / 2
+
+
+def test_keyway_type_can_be_chosen_by_hand(app):
+    at, seen = app
+    at.radio(key="input_method").set_value("Select manually").run()
+    at.multiselect(key="manual_features").set_value(["Hole", "Keyway"]).run()
+    assert at.selectbox(key="form_Keyway").value == ""                    # not specified: either milling way
+    at.selectbox(key="form_Keyway").set_value("woodruff").run()
+    next(b for b in at.button if "Generate" in b.label).click().run()
+    assert not at.exception
+    assert {j["feature"]: j for j in seen[-1]["job"]}["Keyway"]["ops"] == ["Woodruff Keyway Milling"]
+
+
+def test_closed_keyway_is_outlined_with_round_ends(app, monkeypatch):
+    import json
+    at, _ = app
+    _extract(at, monkeypatch, _v5("keyed_shaft.png", "rotational"), "keyed_shaft.png")
+    spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+    kw = next(t for t in spec["data"] if (t.get("name") or "").startswith("Keyway"))
+    xs, ys = kw["x"], kw["y"]
+    x0, y0, x1, y1 = LABELS["keyed_shaft.png"]["instances"]["Keyway"][0]["boxes"][0]
+    assert min(xs) == pytest.approx(x0) and max(xs) == pytest.approx(x1)
+    # round ends: no outline point near the box's corners
+    assert min(abs(x - x0) + abs(y - y0) for x, y in zip(xs, ys)) > (y1 - y0) * 0.2

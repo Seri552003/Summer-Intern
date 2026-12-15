@@ -114,6 +114,9 @@ The most distinctive user-facing feature of the system: instead of manually sele
    - main **dimensions** (if written);
    - **instances**: one pixel box per physical Hole, Counterbore, Countersink, Slot, Pocket, Keyway and Boss (four bolt holes → four boxes), drawn in the view that shows its true shape;
    - each instance's **size, as written on its callout** (prompt version 4): "4X Ø8 THRU" → Ø8, through; "CBORE Ø14 ↧ 8" → Ø14 × 8 deep; a pocket's length × width × depth. Sizes are never measured from the picture: a field with no written value is left out. Sizes are checked (0.1–5000 mm; "Ø8 mm" strings are cleaned to 8) and carried through pass merging and tiling with their boxes.
+   - a keyway's **type** (prompt version 5): `rounded` (closed slot with round ends, cut with an end mill), `open` (runs out at the shaft end), `woodruff` (half-moon) or `internal` (in a bore or hub);
+   - **sizes of the features that are not boxed** (prompt version 5): a step's Ø30, a thread's M20 → Ø20, a taper's large Ø, a groove's or knurl's Ø and length, read from the callout in the same way;
+   - **views** (prompt version 5): a box around the part's outline in each view, used to estimate the outer size from the drawing's scale (item 9).
 
    Feature names are matched to the vocabulary, tolerating case and spacing (e.g. "gear teeth" → `Gear_Teeth`). Unrecognized terms are rejected and shown separately.
 5. **Consistency checks:** lathe-only features on a part both passes call prismatic are flagged, as is disagreement between passes about the part type. Flagged features are not removed; the user decides.
@@ -126,7 +129,9 @@ The most distinctive user-facing feature of the system: instead of manually sele
    Each tile owns a "core": its share of the sheet, with every overlap split at its middle. A box is kept only from the tile whose core holds its centre, so features in an overlap are not counted twice. A feature cut by a tile edge is boxed in pieces by its neighbouring tiles, and the pieces are joined back into one box.
 
    **The overview decides what is counted; the tiles decide where.** A tile can hold only one view of a part, for example a flange's side view, and box its holes there although they are already boxed in the front view on another tile. The first real run showed this (13 holes on the sheet, 16 counted from tiles alone). So each overview instance takes the sharper box of its matching tile instance, or keeps its own if no tile found it. Tile boxes with no overview instance are not counted; the dashboard shows them dotted as "check". `VLM_TILING=on` tiles with either model; `off` never tiles.
-9. **Title block → sidebar:** material is mapped to the 7 system materials (e.g. "EN8" → Steel, "Al 6061" → Aluminum). Tolerance is snapped to the nearest dropdown option (e.g. "±0.008" → 0.01mm). Dimensions are range-checked. All three are pre-filled into the sidebar, where the user can change them. Each feature's **count** (boxes located) and **size** (the most common size read on its callouts; a THRU hole takes the part's thickness as its depth) pre-fill that feature's inputs under *Feature sizes*. When one feature has several sizes on the drawing (e.g. "Ø10 ×2, Ø6 ×2"), the panel says so.
+9. **Title block → sidebar:** material is mapped to the 7 system materials (e.g. "EN8" → Steel, "Al 6061" → Aluminum). Tolerance is snapped to the nearest dropdown option (e.g. "±0.008" → 0.01mm). Dimensions are range-checked. All three are pre-filled into the sidebar, where the user can change them. Each feature's **count** (boxes located) and **size** (the most common size read on its callouts; a THRU hole takes the part's thickness as its depth) pre-fill that feature's inputs under *Feature sizes*. When one feature has several sizes on the drawing (e.g. "Ø10 ×2, Ø6 ×2"), the panel says so. Steps, threads, tapers, grooves and knurls take the sizes read for them; a step or taper is turned down from the stock, so its depth is (stock Ø − its Ø) / 2. The keyway type pre-fills the *Keyway type* selector.
+
+   **Outer size from the drawing's scale.** When the drawing has no written overall size (a cam or another irregular outline, for example), the stock is estimated instead. The written sizes of boxed features (a hole's Ø against its near-square box; a slot, pocket or keyway's length and width against its box, when both agree within 20 %) give a scale in mm per pixel, and a written overall length is used the same way against the largest view. The median of these scales turns the view outlines into millimetres: the largest view gives the two main extents and the other view the thickness. A rotational part with an end view, or one clearly longer than wide, becomes a shaft (Ø × length); otherwise a disc (Ø × thickness); a prismatic part a block. The estimate fills only what is not written, and the panel says which sizes were measured this way and from how many references, so they can be checked. On the 19 labelled drawings, with exact boxes, every estimate is within 1 % of the true outer size; the cam disc comes out as Ø87.3 × 18 mm, with its profile sized 87.3 × 72.6 mm.
 10. Detected features are pre-filled into a **confirmation multiselect**. The details panel shows, for each feature, its count, its evidence and (with two passes) how many passes saw it; features seen in only one pass are marked "please verify". The dashboard's **Drawing review** shows the uploaded drawing as soon as it is uploaded (a PDF's first page too). After extraction it adds an outline around every located feature, dashed when only one of two passes found it. It also shows the counts and, for a tiled sheet, dotted lines where the tiles meet.
 11. Results are **cached** by image content, prompt version, provider, model, passes and tiling, so re-extracting the same drawing costs no API calls and gives the same answer. Only results where every pass succeeded are cached.
 12. Groq free-tier rate limits (HTTP 429) are handled automatically by retrying with a smaller token budget. A spent quota, an empty Claude credit balance or missing credentials stop the extraction with a clear message instead of retrying.
@@ -161,10 +166,13 @@ For the countable features it also reports, for each mode:
 - **count accuracy** and **count MAE** over every (drawing, feature) pair, and the share of drawings where every count is right;
 - **box localization**: a predicted box matches a true instance if its centre lies inside one of that instance's view boxes (with a small margin); each true instance can be matched once. From this come box **precision, recall and F1**, the mean IoU of the matches and the share of matches with IoU ≥ 0.5;
 - **sizes read from callouts** (prompt version 4 onwards): for every matched box, each size field the label has (diameter, depth, length, width, height, through) is scored as correct (within 1 %, at least 0.05 mm), wrong or missing. `labels.json` holds the true callout size of every instance; wrong reads are listed in the report.
+- **keyway type** (prompt version 5): the type read for each matched keyway against the label (rounded, open, woodruff, internal). It is reported apart and not counted in "All sizes".
+- **sizes of the other features** (prompt version 5): 11 sizes on 8 drawings (steps, threads, tapers, grooves, knurls). A size is correct if any read under a matching name is within 1 %.
+- **outer size estimated from scale** (prompt version 5): the three extents of the estimate (largest to smallest) against the true outer size, as the share within 5 % and 10 % and the mean error, plus the error of the estimated scale.
 
 ### Results (19 labelled drawings)
 
-Two vision models were evaluated on the same drawings: Qwen3.8-27B on Groq's free tier (prompt version 2, features only) and Claude Opus 5.5 at effort `low` (prompt version 4: features, counts, boxes and each instance's callout size).
+Two vision models were evaluated on the same drawings: Qwen3.8-27B on Groq's free tier (prompt version 2, features only) and Claude Opus 5.5 at effort `low` (prompt version 4: features, counts, boxes and each instance's callout size). Prompt version 5 (keyway type, sizes of the other features, views for the scale estimate) has not been evaluated on the model yet.
 
 **Feature detection**
 
@@ -270,6 +278,8 @@ The specification is converted into a fixed token sequence by dictionary lookup 
 
 For the requested feature set, `route_builder.py` computes the required operations (merging overlapping requirements across features) and produces one or more valid orderings via a randomized topological sort — every candidate is complete and precedence-valid by construction.
 
+**Keyway type decides the operation.** A keyway with rounded ends or an open end is milled (Slot Milling, with a cutter as wide as the keyway), a Woodruff keyway is cut with a Woodruff cutter, and a keyway in a bore or hub is broached (**Keyway Broaching**, after the bore is drilled, bored or reamed). With no type given, the keyway keeps its usual milling alternatives. The type is used by the route builder, the completeness check, NSGA-II and the time and cost agents, and the LLM planner is told which operation it requires.
+
 ### Step 4 — Machine-Aware Grouping
 
 Each required operation is classified Lathe-only, Milling-only, or Shared. Shared operations are assigned to minimize machine changeovers (or steered by the user's preference); a route collapses onto a single machine whenever the feature set allows it, and a changeover marker — with its own time/cost/energy penalty — is inserted only when genuinely unavoidable.
@@ -288,7 +298,7 @@ The selected route is run through an explicit finite-state machine (see [FSM Val
 
 ### Step 8 — Dashboard Output
 
-The sidebar is organised in three steps: **Drawing & features** (upload a PNG / JPG / PDF drawing and extract, or select features manually), **Planning** (Route only / Full analysis, machine strategy) and **Part** (material, tolerance, batch size, the **stock** size, and **Feature sizes**: one group per selected feature with its size and, for repeated features, its count; pre-filled from the drawing's title block and callouts). The landing page shows the system's key figures (live from the code and the benchmark files) and the five pipeline stages. The figures include drawing-reading accuracy for both vision models (feature F1, and features counted and located). As soon as a drawing is uploaded, a **Drawing review** section shows it. After **Extract features**, the review adds an outline around each located hole, slot, pocket and so on, plus the counts. Uploading another file clears the previous file's results.
+The sidebar is organised in three steps: **Drawing & features** (upload a PNG / JPG / PDF drawing and extract, or select features manually), **Planning** (Route only / Full analysis, machine strategy) and **Part** (material, tolerance, batch size, the **stock** size, and **Feature sizes**: one group per selected feature with its size and, for repeated features, its count; pre-filled from the drawing's title block and callouts, or from the scale estimate when no overall size is written). A selected keyway also gets a **Keyway type** selector (not specified, rounded ends, open end, Woodruff, in a bore). The landing page shows the system's key figures (live from the code and the benchmark files) and the five pipeline stages. The figures include drawing-reading accuracy for both vision models (feature F1, and features counted and located). As soon as a drawing is uploaded, a **Drawing review** section shows it. After **Extract features**, the review adds an outline around each located hole, slot, pocket and so on, plus the counts. Uploading another file clears the previous file's results.
 
 A generated plan opens with a KPI row (cycle time, unit cost, energy, efficiency, changeovers) and the **optimal operation sequence**: numbered steps colour-coded by machine (lathe, milling, lathe-or-mill, any machine; changeovers dashed), plus completeness and FSM verdicts. When a drawing was uploaded, the **drawing review** (drawing, boxes, counts) follows directly on the page. Details are in four tabs:
 
@@ -337,7 +347,7 @@ SETUP / MACHINING --Inspection--> INSPECTED  (only accepting state)
 any other event --> REJECT
 ```
 
-**Guard** on each machining transition: the operation must be in the 41-operation registry, must not repeat, and all of its prerequisites (from the shared 44-rule precedence graph) that appear in the route must already be complete. The FSM also tracks machine context (Lathe/Milling), and warns when a route switches machine without an explicit changeover. `validate_sequence()` returns the verdict, the full error list, the state trace and the final state.
+**Guard** on each machining transition: the operation must be in the 42-operation registry, must not repeat, and all of its prerequisites (from the shared 47-rule precedence graph) that appear in the route must already be complete. The FSM also tracks machine context (Lathe/Milling), and warns when a route switches machine without an explicit changeover. `validate_sequence()` returns the verdict, the full error list, the state trace and the final state.
 
 ---
 
@@ -384,7 +394,7 @@ Dynamic Route Builder      LLM Planner (Qwen3.8-27B via Groq)
         │                          │
         └────────────┬─────────────┘
                       ▼
-         FSM Validator (same 44-rule check for BOTH)
+         FSM Validator (same 47-rule check for BOTH)
                       ▼
          Self-Correction (if invalid) → Route Builder called directly
                       ▼
@@ -397,7 +407,7 @@ Dynamic Route Builder      LLM Planner (Qwen3.8-27B via Groq)
 System Prompt (simplified):
 "You are a manufacturing process planning expert.
  RULES: 1. Every plan MUST start with Facing, end with Inspection
-        2. Use ONLY these valid operations: [full 41-operation list]
+        2. Use ONLY these valid operations: [full 42-operation list]
         3. Respect machining precedence
         4. Output ONLY a JSON array, nothing else"
 
@@ -442,7 +452,7 @@ INTERN-PROJECT/
 │   ├── evaluate_extraction.py   Precision/recall/F1, count accuracy, box localization,
 │   │                            large-sheet (whole vs. tiled) and real-drawing runs
 │   ├── material_tokens.py       7 materials, tolerance & batch categories
-│   ├── token_map.json           Token ID mapping (features, materials, 41 operations)
+│   ├── token_map.json           Token ID mapping (features, materials, 42 operations)
 │   ├── parser.py                JSON input validator
 │   ├── tokenizer.py             Input → token sequence
 │   ├── precedence_graph.py      Operation-ordering rules, cycle-checked
@@ -542,19 +552,21 @@ python final_report.py
 | Week 1 — Image preparation & normalization  | 33    | ✅ All Passing |
 | Week 1 — VLM evaluation harness & labels    | 15    | ✅ All Passing |
 | Week 1 — Count & box scoring, per-provider runs, real-drawing labels | 17 | ✅ All Passing |
-| Week 1 — Large-sheet tiling (overview check, second views) & large-sheet evaluation | 25 | ✅ All Passing |
+| Week 1 — Large-sheet tiling (overview check, second views) & large-sheet evaluation | 26 | ✅ All Passing |
 | Week 1 — Ground-truth counts & boxes        | 7     | ✅ All Passing |
 | Week 1 — Sizes read from callouts (cleaning, merging, tiling, scoring) | 16 | ✅ All Passing |
+| Week 1 — Keyway type, other features' sizes, outer size from scale (reading, scoring) | 31 | ✅ All Passing |
 | Week 2 — Planner                            | 6     | ✅ All Passing |
 | Week 3 — Multi-Agent Eval                   | 13    | ✅ All Passing |
 | Week 3 — Feature sizes & counts in time / cost / energy | 10 | ✅ All Passing |
 | Week 4 — NSGA-II & FSM (original)           | 12    | ✅ All Passing |
+| Week 4 — Keyway type → operation (routes, broaching, NSGA-II, planner, sizing) | 14 | ✅ All Passing |
 | Week 4 — FSM states & NSGA-II evolution     | 13    | ✅ All Passing |
 | Week 5 — Self-Correction                    | 12    | ✅ All Passing |
 | Week 6 — End-to-end 200-part benchmark      | 4     | ✅ All Passing |
 | Week 6 — Dashboard drawing review (upload, PDF, tiles, results page, KPIs, drawing reader) | 10 | ✅ All Passing |
-| Week 6 — Dashboard feature sizes (inputs per feature, prefill from drawing, plan uses them) | 4 | ✅ All Passing |
-| **Total**                                   | **273**| **✅ All Passing** |
+| Week 6 — Dashboard feature sizes (inputs per feature, prefill from drawing, keyway type, scale estimate, plan uses them) | 8 | ✅ All Passing |
+| **Total**                                   | **323**| **✅ All Passing** |
 
 All tests run offline: the Groq and Anthropic clients, the vision model and the LLM planner are replaced by stubs.
 
@@ -565,15 +577,15 @@ All tests run offline: the Groq and Anthropic clients, the vision model and the 
 | Metric                     | Value                                             |
 | ---------------------------- | -------------------------------------------------- |
 | Geometric features            | 36                                                   |
-| Machining operations          | 41 (canonical, shared across all modules)            |
-| Precedence rules enforced      | 44, cycle-checked                                    |
+| Machining operations          | 42 (canonical, shared across all modules)            |
+| Precedence rules enforced      | 47, cycle-checked                                    |
 | Dataset                        | 200 parts across 19 realistic manufacturing archetypes |
 | Optimization objectives        | 3 — Time, Cost, Energy (NSGA-II, 30 generations)     |
 | Pipeline success              | 200 / 200 parts (FSM-accepted + feature-complete)    |
-| Tests                         | 273 / 273 passing                                    |
+| Tests                         | 323 / 323 passing                                    |
 | Currency                       | INR (1 USD = ₹95.595)                                |
 | LLM / VLM                      | Qwen3.8-27B via Groq; Claude as an alternative VLM   |
-| VLM feature extraction        | F1 95.0 % (Qwen, 2 passes) / 99.3 % (Claude, 1 pass) on 19 labelled drawings; title block 100 % |
+| VLM feature extraction        | F1 95.0 % (Qwen, 2 passes) / 98.6 % (Claude, 1 pass) on 19 labelled drawings; title block 100 % |
 | Feature counting (Claude)     | 45 / 45 instances counted and located (mean IoU 0.94) |
 | Interface                      | Interactive Streamlit dashboard with Pareto visualization |
 

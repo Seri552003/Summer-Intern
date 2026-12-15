@@ -36,6 +36,7 @@ for _wk in ("week1", "week2", "week3", "week4", "week5"):
     sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", _wk)))
 
 from tokenizer import tokenize
+import feature_vocab as fv
 from feature_vocab import GEOMETRY_FEATURES, FEATURE_TO_OPERATIONS, get_machine_type
 from agents import (USD_TO_INR, time_agent, cost_agent, energy_agent, efficiency_agent,
                     time_breakdown, TOOL_CHANGE_TIME_MIN,
@@ -186,7 +187,7 @@ BASE_TIMES = {
     "Grooving/Necking": 6, "Parting-off": 4, "Knurling": 3, "Forming": 6,
     "Internal Grooving": 7, "Tapping": 5, "Counterboring": 4,
     "Countersinking": 3, "Contour Turning": 12, "Undercutting": 4,
-    "Eccentric Turning": 11, "Polishing/Burnishing": 6, "Face Milling": 6,
+    "Eccentric Turning": 11, "Polishing/Burnishing": 6, "Keyway Broaching": 6, "Face Milling": 6,
     "Slab/Peripheral Milling": 10, "Surface Contouring": 15, "Slot Milling": 7,
     "T-Slot Milling": 9, "Dovetail Milling": 8, "Woodruff Keyway Milling": 5,
     "Pocket Milling": 9, "Profile Milling": 8, "Spotfacing": 3,
@@ -286,20 +287,59 @@ def cost_components(steps, material, batch_size, dims):
             "disc_pct": disc_pct, "disc": disc}
 
 
-def feature_size_prefill(extraction, stock_depth=None) -> dict:
+def sizes_read(extraction, feature) -> list:
+    """Everything read for one feature: its located instances (with their
+    callout sizes) plus the sizes written for it elsewhere (a step's Ø)."""
+    extraction = extraction or {}
+    return ((extraction.get("instances") or {}).get(feature) or []) + \
+        [{"size": sz} for sz in (extraction.get("feature_sizes") or {}).get(feature, [])]
+
+
+def stock_prefill(extraction) -> tuple:
+    """Stock inputs from the drawing: the overall sizes written on it, and for
+    the ones not written, the outer size measured with the drawing's scale.
+    Returns ({session key: mm}, [what was written], [what was estimated])."""
+    keys = {"diameter_mm": "dim_diameter", "length_mm": "dim_length",
+            "depth_mm": "dim_depth", "width_mm": "dim_width"}
+    out, written, estimated = {}, [], []
+    dims = (extraction or {}).get("dimensions") or {}
+    est = (extraction or {}).get("estimated_dimensions") or {}
+    for src, dst in keys.items():
+        if dims.get(src):
+            out[dst] = float(dims[src])
+            written.append(f"{src.replace('_mm', '')} {dims[src]:g} mm")
+        elif est.get(src):
+            out[dst] = float(est[src])
+            estimated.append(f"{src.replace('_mm', '').replace('depth', 'thickness')} ≈{est[src]:g}")
+    return out, written, estimated
+
+
+def feature_size_prefill(extraction, stock_depth=None, stock_length=None) -> dict:
     """Extraction result -> session values for the Feature sizes inputs:
-    each feature's count (boxes located) and its size read from the callouts."""
+    each feature's count (boxes located), its size read from the callouts and,
+    for a keyway, its form (closed / runs out / Woodruff / in a bore)."""
     out = {}
     if not (extraction or {}).get("success"):
         return out
-    instances = extraction.get("instances") or {}
     for f, n in (extraction.get("counts") or {}).items():
         if f in fs.COUNTABLE and n:
             out[f"fs_{f}_count"] = int(n)
     for f in extraction.get("features") or []:
-        read = fs.from_drawing(f, instances.get(f) or [], through_depth=stock_depth)
+        read = fs.from_drawing(f, sizes_read(extraction, f), through_depth=stock_depth)
         for k, v in read.items():
             out[f"fs_{f}_{k}"] = float(v)
+        form = fs.drawing_form(f, (extraction.get("instances") or {}).get(f) or [])
+        if form:
+            out[f"form_{f}"] = form
+    # a keyway in a hub runs the hub's full length when no length is written
+    if out.get("form_Keyway") == "internal" and "fs_Keyway_length" not in out and stock_length:
+        out["fs_Keyway_length"] = float(stock_length)
+    # a free-form profile is milled round its outline: its measured envelope
+    est = extraction.get("estimated_dimensions") or {}
+    ext = est.get("extents") or []
+    if "Contour_3D" in (extraction.get("features") or []) and len(ext) == 3 and all(ext):
+        out.update({"fs_Contour_3D_length": float(ext[0]), "fs_Contour_3D_width": float(ext[1]),
+                    "fs_Contour_3D_depth": float(ext[2])})
     return out
 
 
@@ -321,8 +361,11 @@ def feature_size_inputs(features) -> tuple:
             st.markdown(f"**{f.replace('_', ' ')}** <span style='color:{INK_2};font-size:0.8rem'>· mm</span>",
                         unsafe_allow_html=True)
             boxes = [("count", "Count", 1.0)] if f in fs.COUNTABLE else []
-            cols = st.columns(len(fields) + len(boxes))
-            for col, (k, label, default) in zip(cols, boxes + fields):
+            items = boxes + fields
+            per_row = 3 if len(items) <= 3 else 2             # four inputs: two rows of two
+            cols = [c for i in range(0, len(items), per_row)
+                    for c in st.columns(per_row)[:len(items[i:i + per_row])]]
+            for col, (k, label, default) in zip(cols, items):
                 key = f"fs_{f}_{k}"
                 if k == "count":
                     st.session_state.setdefault(key, 1)
@@ -331,7 +374,7 @@ def feature_size_inputs(features) -> tuple:
                     st.session_state.setdefault(key, float(default))
                     sizes.setdefault(f, {})[k] = col.number_input(
                         label, min_value=0.1, max_value=5000.0, step=0.5, format="%g", key=key)
-            several = fs.distinct_sizes(f, instances.get(f) or [])
+            several = fs.distinct_sizes(f, sizes_read(extraction, f) if instances else [])
             if len(several) > 1:
                 st.caption("Read on the drawing: " + ", ".join(several)
                            + ". The most common size is used for all.")
@@ -640,6 +683,34 @@ def make_pareto_charts(data_list, best_route_name, key_prefix):
     return True
 
 
+def outline_points(x0, y0, x1, y1, rounded=False):
+    """Points along a box outline (extra vertices on each side, so hovering
+    anywhere on it picks the nearest box and a hole and its counterbore are
+    both reachable). rounded: a stadium, round at the two short ends."""
+    import math
+    if not rounded or min(x1 - x0, y1 - y0) <= 0:
+        t = [i / 6 for i in range(6)]
+        return ([x0 + (x1 - x0) * f for f in t] + [x1] * 6 + [x1 - (x1 - x0) * f for f in t] + [x0] * 6 + [x0],
+                [y0] * 6 + [y0 + (y1 - y0) * f for f in t] + [y1] * 6 + [y1 - (y1 - y0) * f for f in t] + [y0])
+    horizontal = (x1 - x0) >= (y1 - y0)
+    r = (y1 - y0) / 2 if horizontal else (x1 - x0) / 2
+    pts = []
+    if horizontal:
+        cy, ca, cb = (y0 + y1) / 2, x0 + r, x1 - r
+        pts += [(ca + (cb - ca) * i / 6, y0) for i in range(6)]
+        pts += [(cb + r * math.sin(math.pi * i / 12), cy - r * math.cos(math.pi * i / 12)) for i in range(13)]
+        pts += [(cb - (cb - ca) * i / 6, y1) for i in range(6)]
+        pts += [(ca - r * math.sin(math.pi * i / 12), cy + r * math.cos(math.pi * i / 12)) for i in range(13)]
+    else:
+        cx, ca, cb = (x0 + x1) / 2, y0 + r, y1 - r
+        pts += [(x1, ca + (cb - ca) * i / 6) for i in range(6)]
+        pts += [(cx + r * math.cos(math.pi * i / 12), cb + r * math.sin(math.pi * i / 12)) for i in range(13)]
+        pts += [(x0, cb - (cb - ca) * i / 6) for i in range(6)]
+        pts += [(cx - r * math.cos(math.pi * i / 12), ca - r * math.sin(math.pi * i / 12)) for i in range(13)]
+    pts.append(pts[0])
+    return [p[0] for p in pts], [p[1] for p in pts]
+
+
 def make_drawing_overlay(image, instances, orig_size, n_passes, tile_lines=None, candidates=None):
     """The drawing with one box per located feature instance. image: PIL image
     of the drawing; boxes are in orig_size pixels. tile_lines: (xs, ys) where
@@ -674,11 +745,9 @@ def make_drawing_overlay(image, instances, orig_size, n_passes, tile_lines=None,
         agreed = inst.get("passes", 1) >= n_passes
         seen = (f"seen in {inst.get('passes', 1)}/{n_passes} passes{'' if agreed else ' · verify'}"
                 if n_passes > 1 else "single reading pass")
-        # extra vertices along each side: hovering anywhere on an outline picks
-        # the nearest box, so a hole and its counterbore are both reachable
-        t = [i / 6 for i in range(6)]
-        px = ([x0 + (x1 - x0) * f for f in t] + [x1] * 6 + [x1 - (x1 - x0) * f for f in t] + [x0] * 6 + [x0])
-        py = ([y0] * 6 + [y0 + (y1 - y0) * f for f in t] + [y1] * 6 + [y1 - (y1 - y0) * f for f in t] + [y0])
+        # a slot or a closed keyway has round ends: outline it that way
+        rounded = feat == "Slot" or (feat == "Keyway" and (inst.get("size") or {}).get("form") == "rounded")
+        px, py = outline_points(x0, y0, x1, y1, rounded)
         fig.add_trace(go.Scatter(
             x=px, y=py, mode="lines", hoveron="points",
             line=dict(color=INSTANCE_COLORS[feat], width=2, dash="solid" if agreed else "dash"),
@@ -907,18 +976,21 @@ with st.sidebar:
                     if tb.get("tolerance"):
                         prefill["tolerance_select"] = tb["tolerance"]
                         filled.append(f"tolerance {tb['tolerance']}")
-                    dim_keys = {"diameter_mm": "dim_diameter", "length_mm": "dim_length",
-                                "depth_mm": "dim_depth", "width_mm": "dim_width"}
-                    for src, dst in dim_keys.items():
-                        val = (extraction_info.get("dimensions") or {}).get(src)
-                        if val:
-                            prefill[dst] = float(val)
-                            filled.append(f"{src.replace('_mm', '')} {val:g} mm")
-                    # Counts and callout sizes -> the Feature sizes inputs
+                    stock, written, estimated = stock_prefill(extraction_info)
+                    prefill.update(stock)
+                    filled += written
+                    if estimated:
+                        filled.append("outer size measured with the drawing's scale ("
+                                      + ", ".join(estimated) + " mm, an estimate)")
+                    # Counts, callout sizes and keyway form -> the Feature sizes inputs
                     prefill.update(feature_size_prefill(
-                        extraction_info, prefill.get("dim_depth", st.session_state.get("dim_depth"))))
+                        extraction_info, prefill.get("dim_depth", st.session_state.get("dim_depth")),
+                        prefill.get("dim_length", st.session_state.get("dim_length"))))
                     if any(k.startswith("fs_") and not k.endswith("_count") for k in prefill):
                         filled.append("feature sizes from the callouts")
+                    if prefill.get("form_Keyway"):
+                        filled.append("keyway type: "
+                                      + fv.FEATURE_FORMS["Keyway"][prefill["form_Keyway"]]["label"].lower())
                 st.session_state["prefilled_fields"] = filled
                 if prefill:
                     st.session_state["pending_prefill"] = prefill
@@ -968,6 +1040,13 @@ with st.sidebar:
                     if extraction_info.get("counts"):
                         info_bits.append("Located: " + ", ".join(
                             f"{n} × {f}" for f, n in extraction_info["counts"].items()))
+                    _est = extraction_info.get("estimated_dimensions") or {}
+                    if _est.get("extents"):
+                        info_bits.append(
+                            f"Outer size from the drawing's scale ({_est['shape']}): "
+                            + " × ".join(f"{e:g}" for e in _est["extents"] if e) + " mm, from "
+                            + f"{_est['references']} written size{'s' if _est['references'] != 1 else ''} "
+                            + f"({_est['scale_mm_per_px']:g} mm per px). An estimate: only right for a drawing to scale.")
                     if extraction_info.get("cached"):
                         info_bits.append("Cached result (no API call)")
                     if extraction_info.get("notes"):
@@ -991,7 +1070,7 @@ with st.sidebar:
                                            "Status": "Agreed" if agreement.get(f, 0) >= n_pass else "Verify"}
                                           if n_pass > 1 else {}),
                                        "Sizes read": ", ".join(fs.distinct_sizes(
-                                           f, (extraction_info.get("instances") or {}).get(f) or [])) or "—",
+                                           f, sizes_read(extraction_info, f))) or "—",
                                        "Evidence": " | ".join(evidence.get(f, []))}
                                       for f in extraction_info["features"]],
                                      width="stretch", hide_index=True)
@@ -1008,6 +1087,25 @@ with st.sidebar:
                 st.error(f"Extraction failed: {extraction_info.get('error', 'unknown error')}",
                          icon=":material/error:")
                 st.caption("Try a clearer scan, or switch to “Select manually”.")
+
+    # How a feature is made, when the drawing says (a keyway in a bore is
+    # broached, a closed one end-milled): narrows the operations it may use.
+    forms = {}
+    for f in features:
+        opts = fv.FEATURE_FORMS.get(f)
+        if opts:
+            if st.session_state.get(f"form_{f}") not in [""] + list(opts):
+                st.session_state[f"form_{f}"] = ""
+            st.session_state.setdefault(f"form_{f}", "")
+            choice = st.selectbox(
+                f"{f.replace('_', ' ')} type", [""] + list(opts), key=f"form_{f}",
+                format_func=lambda v, o=opts: o[v]["label"] if v else "Not specified (any milling)",
+                help="Decides how it is machined: closed or run-out keyways are slot-milled with an "
+                     "end mill as wide as the keyway, Woodruff keyways need a Woodruff cutter, and a "
+                     "keyway in a bore is broached or slotted.")
+            if choice:
+                forms[f] = choice
+    fv.set_forms(forms)
 
     if features:
         groups = {}
@@ -1057,7 +1155,7 @@ with st.sidebar:
         stock = {"diameter": part_diameter, "length": part_length,
                  "depth": part_depth, "width": part_width}
         sizes, counts = feature_size_inputs(features)
-        dims = {**stock, "job": fs.build_job(features, sizes, counts, stock)}
+        dims = {**stock, "job": fs.build_job(features, sizes, counts, stock, forms)}
     else:
         dims = dict(REFERENCE_DIMS)
 
@@ -1260,7 +1358,7 @@ st.markdown(pill(complete, f"All {len(features)} features covered" if complete e
 
 with st.expander("Feature → operation mapping", icon=":material/account_tree:"):
     st.dataframe([{"Feature": f, "Machine": machine_name(get_machine_type(f)),
-                   "Operations": " → ".join(FEATURE_TO_OPERATIONS[f]["alternatives"][0])}
+                   "Operations": " → ".join(fv.alternatives_for(f)[0])}
                   for f in features], width="stretch", hide_index=True)
 
 # The uploaded drawing, on the results page itself (not hidden in a tab)
