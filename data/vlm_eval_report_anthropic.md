@@ -4,13 +4,13 @@ Model: `claude-opus-5-5` · drawings scored: 19 of 19 (labelled, from `generate_
 
 | Mode | Precision | Recall | F1 | Exact match | TP | FP | FN |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| geometry | 94.6% | 100.0% | 97.2% | 79.0% | 70 | 4 | 0 |
-| annotation | 98.6% | 100.0% | 99.3% | 94.7% | 70 | 1 | 0 |
-| union | 94.6% | 100.0% | 97.2% | 79.0% | 70 | 4 | 0 |
+| geometry | 95.9% | 100.0% | 97.9% | 84.2% | 70 | 3 | 0 |
+| annotation | 97.2% | 100.0% | 98.6% | 89.5% | 70 | 2 | 0 |
+| union | 95.9% | 100.0% | 97.9% | 84.2% | 70 | 3 | 0 |
 
-Title block: material 100.0%, tolerance 100.0% (19 drawings)
+Title block: material 100.0% (19 drawings), tolerance 100.0% (19 drawings)
 
-Tokens: 218,101 input, 15,966 output (≈ $1.19)
+Tokens: 235,695 input, 17,782 output (≈ $1.30)
 
 ## Counting and localization
 
@@ -19,8 +19,8 @@ Countable features: Hole, Counterbore, Countersink, Slot, Pocket, Keyway, Boss. 
 | Mode | Count accuracy | Count MAE | Drawings with all counts right | Box precision | Box recall | Box F1 | Mean IoU | IoU ≥ 0.5 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | geometry | 100.0% | 0.00 | 100.0% | 100.0% | 100.0% | 100.0% | 0.94 | 100.0% |
-| annotation | 100.0% | 0.00 | 100.0% | 100.0% | 100.0% | 100.0% | 0.94 | 100.0% |
-| union | 100.0% | 0.00 | 100.0% | 100.0% | 100.0% | 100.0% | 0.94 | 100.0% |
+| annotation | 100.0% | 0.00 | 100.0% | 100.0% | 100.0% | 100.0% | 0.92 | 100.0% |
+| union | 100.0% | 0.00 | 100.0% | 100.0% | 100.0% | 100.0% | 0.93 | 100.0% |
 
 | Feature (union) | True instances | Predicted | Matched |
 | --- | --- | --- | --- |
@@ -31,6 +31,16 @@ Countable features: Hole, Counterbore, Countersink, Slot, Pocket, Keyway, Boss. 
 | Keyway | 4 | 4 | 4 |
 | Pocket | 1 | 1 | 1 |
 | Slot | 1 | 1 | 1 |
+
+### Sizes read from callouts
+
+For each located instance, every size its callout states (Ø, depth, length, width, height, THRU) is checked: right within 1 %, wrong, or not read.
+
+| Mode | Ø | Depth | Length | Width | Height | THRU | All sizes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| geometry | 39/39 | 13/13 | 3/3 | 6/6 | 1/1 | 28/28 | 90/90 (100.0%) |
+| annotation | 39/39 | 13/13 | 3/3 | 6/6 | 1/1 | 28/28 | 90/90 (100.0%) |
+| union | 39/39 | 13/13 | 3/3 | 6/6 | 1/1 | 28/28 | 90/90 (100.0%) |
 
 | Drawing (union) | True counts | Predicted counts |
 | --- | --- | --- |
@@ -70,7 +80,7 @@ Countable features: Hole, Counterbore, Countersink, Slot, Pocket, Keyway, Boss. 
 | Slot | 1/1 | 1 |
 | Spline | 1/1 | 0 |
 | Step | 5/5 | 0 |
-| Taper | 1/1 | 1 |
+| Taper | 1/1 | 0 |
 | Thread | 3/3 | 0 |
 | Undercut | — | 1 |
 
@@ -96,4 +106,4 @@ Countable features: Hole, Counterbore, Countersink, Slot, Pocket, Keyway, Boss. 
 | stepped_shaft_with_retaining_groove.png | — | Undercut |
 | tapered_sleeve.png | — | — |
 | threaded_shaft_with_relief_groove.png | — | — |
-| v_belt_pulley.png | — | Taper |
+| v_belt_pulley.png | — | — |

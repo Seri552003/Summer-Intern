@@ -1,17 +1,17 @@
 {
   "provider": "anthropic",
   "model": "claude-opus-5-5",
-  "prompt_version": 3,
+  "prompt_version": 4,
   "summary": {
     "incomplete": [],
     "geometry": {
-      "precision": 0.9459,
+      "precision": 0.9589,
       "recall": 1.0,
-      "f1": 0.9722,
+      "f1": 0.979,
       "tp": 70,
-      "fp": 4,
+      "fp": 3,
       "fn": 0,
-      "exact_match_rate": 0.7895,
+      "exact_match_rate": 0.8421,
       "drawings": 19,
       "per_feature": {
         "Boss": {
@@ -90,8 +90,7 @@
         },
         "Taper": {
           "found": 1,
-          "total": 1,
-          "false_positives": 1
+          "total": 1
         },
         "Thread": {
           "found": 3,
@@ -116,7 +115,7 @@
           "fp": 0,
           "fn": 0
         },
-        "mean_iou": 0.9403,
+        "mean_iou": 0.9424,
         "iou50_rate": 1.0,
         "per_feature": {
           "Boss": {
@@ -155,16 +154,61 @@
             "matched": 1
           }
         }
+      },
+      "sizes": {
+        "drawings": 13,
+        "fields": {
+          "diameter_mm": {
+            "true": 39,
+            "correct": 39,
+            "wrong": 0,
+            "missing": 0
+          },
+          "through": {
+            "true": 28,
+            "correct": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "depth_mm": {
+            "true": 13,
+            "correct": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "height_mm": {
+            "true": 1,
+            "correct": 1,
+            "wrong": 0,
+            "missing": 0
+          },
+          "width_mm": {
+            "true": 6,
+            "correct": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "length_mm": {
+            "true": 3,
+            "correct": 3,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "true": 90,
+        "correct": 90,
+        "accuracy": 1.0,
+        "errors": []
       }
     },
     "annotation": {
-      "precision": 0.9859,
+      "precision": 0.9722,
       "recall": 1.0,
-      "f1": 0.9929,
+      "f1": 0.9859,
       "tp": 70,
-      "fp": 1,
+      "fp": 2,
       "fn": 0,
-      "exact_match_rate": 0.9474,
+      "exact_match_rate": 0.8947,
       "drawings": 19,
       "per_feature": {
         "Boss": {
@@ -230,7 +274,8 @@
         },
         "Slot": {
           "found": 1,
-          "total": 1
+          "total": 1,
+          "false_positives": 1
         },
         "Spline": {
           "found": 1,
@@ -262,7 +307,7 @@
           "fp": 0,
           "fn": 0
         },
-        "mean_iou": 0.9381,
+        "mean_iou": 0.9235,
         "iou50_rate": 1.0,
         "per_feature": {
           "Boss": {
@@ -301,16 +346,61 @@
             "matched": 1
           }
         }
+      },
+      "sizes": {
+        "drawings": 13,
+        "fields": {
+          "diameter_mm": {
+            "true": 39,
+            "correct": 39,
+            "wrong": 0,
+            "missing": 0
+          },
+          "through": {
+            "true": 28,
+            "correct": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "depth_mm": {
+            "true": 13,
+            "correct": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "height_mm": {
+            "true": 1,
+            "correct": 1,
+            "wrong": 0,
+            "missing": 0
+          },
+          "width_mm": {
+            "true": 6,
+            "correct": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "length_mm": {
+            "true": 3,
+            "correct": 3,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "true": 90,
+        "correct": 90,
+        "accuracy": 1.0,
+        "errors": []
       }
     },
     "union": {
-      "precision": 0.9459,
+      "precision": 0.9589,
       "recall": 1.0,
-      "f1": 0.9722,
+      "f1": 0.979,
       "tp": 70,
-      "fp": 4,
+      "fp": 3,
       "fn": 0,
-      "exact_match_rate": 0.7895,
+      "exact_match_rate": 0.8421,
       "drawings": 19,
       "per_feature": {
         "Boss": {
@@ -389,8 +479,7 @@
         },
         "Taper": {
           "found": 1,
-          "total": 1,
-          "false_positives": 1
+          "total": 1
         },
         "Thread": {
           "found": 3,
@@ -415,7 +504,7 @@
           "fp": 0,
           "fn": 0
         },
-        "mean_iou": 0.9393,
+        "mean_iou": 0.9332,
         "iou50_rate": 1.0,
         "per_feature": {
           "Boss": {
@@ -454,22 +543,69 @@
             "matched": 1
           }
         }
+      },
+      "sizes": {
+        "drawings": 13,
+        "fields": {
+          "diameter_mm": {
+            "true": 39,
+            "correct": 39,
+            "wrong": 0,
+            "missing": 0
+          },
+          "through": {
+            "true": 28,
+            "correct": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "depth_mm": {
+            "true": 13,
+            "correct": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "height_mm": {
+            "true": 1,
+            "correct": 1,
+            "wrong": 0,
+            "missing": 0
+          },
+          "width_mm": {
+            "true": 6,
+            "correct": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "length_mm": {
+            "true": 3,
+            "correct": 3,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "true": 90,
+        "correct": 90,
+        "accuracy": 1.0,
+        "errors": []
       }
     },
     "title_block": {
       "drawings": 19,
+      "material_labelled": 19,
+      "tolerance_labelled": 19,
       "material_accuracy": 1.0,
       "tolerance_accuracy": 1.0
     },
     "usage": {
-      "input_tokens": 218101,
-      "output_tokens": 15966
+      "input_tokens": 235695,
+      "output_tokens": 17782
     }
   },
   "records": [
     {
       "image": "boss_with_spotface.png",
-      "seconds": 10.76,
+      "seconds": 11.26,
       "result": {
         "success": true,
         "features": [
@@ -497,23 +633,23 @@
         "partial_features": [],
         "evidence": {
           "Hole": [
-            "geometry: \u00d816 THRU, small circle top view",
-            "annotation: \u00d816 THRU, inner circle top view"
+            "geometry: \u00d816 THRU, inner circle top view",
+            "annotation: \u00d816 THRU callout, inner circle"
           ],
           "Boss": [
-            "geometry: BOSS \u00d850 x 20 HIGH",
-            "annotation: BOSS \u00d850 x 20 HIGH"
+            "geometry: BOSS \u00d850 x 20 HIGH callout",
+            "annotation: BOSS \u00d850 x 20 HIGH callout"
           ],
           "Spotface": [
-            "geometry: SPOTFACE/CBORE \u00d830 x 3 DP",
-            "annotation: note SPOTFACE/CBORE \u00d830 x 3 DP"
+            "geometry: SPOTFACE/CBORE \u00d830 x 3 DP note",
+            "annotation: SPOTFACE/CBORE \u00d830 x 3 DP note"
           ],
           "Counterbore": [
-            "geometry: CBORE \u00d830 x 3 DP note",
-            "annotation: concentric \u00d830 circle, CBORE note"
+            "geometry: concentric \u00d830 circle, CBORE note",
+            "annotation: CBORE \u00d830 x 3 DP, concentric circles"
           ],
           "Face": [
-            "geometry: flat boss top seat surface",
+            "geometry: flat top of boss and base",
             "annotation: flat spotface seat on boss top"
           ]
         },
@@ -525,7 +661,7 @@
           "tolerance_raw": "\u00b10.1 mm"
         },
         "dimensions": {
-          "diameter_mm": 50.0,
+          "diameter_mm": null,
           "length_mm": null,
           "width_mm": null,
           "depth_mm": null
@@ -533,40 +669,52 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Rectangular aluminum base with \u00d850 boss, \u00d816 through hole and \u00d830 spotface.",
+        "notes": "Rectangular base plate with \u00d850 boss, \u00d816 through hole and \u00d830 spotface.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
             {
               "box": [
-                686.0,
-                452.0,
-                761.0,
-                527.0
+                687.0,
+                453.0,
+                760.0,
+                526.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 16.0,
+                "through": true
+              }
             }
           ],
           "Counterbore": [
             {
               "box": [
-                654.0,
-                420.0,
-                793.0,
-                559.0
+                655.0,
+                421.0,
+                792.0,
+                558.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 30.0,
+                "depth_mm": 3.0
+              }
             }
           ],
           "Boss": [
             {
               "box": [
-                608.5,
-                374.5,
-                838.5,
-                604.5
+                609.5,
+                375.5,
+                837.5,
+                603.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 50.0,
+                "height_mm": 20.0
+              }
             }
           ]
         },
@@ -593,10 +741,18 @@
             "instances": {
               "Hole": [
                 [
-                  686.0,
-                  452.0,
-                  761.0,
-                  527.0
+                  687.0,
+                  453.0,
+                  760.0,
+                  526.0
+                ]
+              ],
+              "Counterbore": [
+                [
+                  655.0,
+                  421.0,
+                  792.0,
+                  558.0
                 ]
               ],
               "Boss": [
@@ -606,25 +762,37 @@
                   838.0,
                   604.0
                 ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 16.0,
+                  "through": true
+                }
               ],
               "Counterbore": [
-                [
-                  654.0,
-                  420.0,
-                  793.0,
-                  559.0
-                ]
+                {
+                  "diameter_mm": 30.0,
+                  "depth_mm": 3.0
+                }
+              ],
+              "Boss": [
+                {
+                  "diameter_mm": 50.0,
+                  "height_mm": 20.0
+                }
               ]
             },
             "counts": {
               "Hole": 1,
-              "Boss": 1,
-              "Counterbore": 1
+              "Counterbore": 1,
+              "Boss": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 427,
+              "input_tokens": 6198,
+              "output_tokens": 472,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -643,27 +811,47 @@
             "instances": {
               "Hole": [
                 [
-                  686.0,
-                  452.0,
-                  761.0,
-                  527.0
+                  687.0,
+                  453.0,
+                  760.0,
+                  526.0
                 ]
               ],
               "Counterbore": [
                 [
-                  654.0,
-                  420.0,
-                  793.0,
-                  559.0
+                  655.0,
+                  421.0,
+                  792.0,
+                  558.0
                 ]
               ],
               "Boss": [
                 [
-                  608.0,
-                  374.0,
-                  839.0,
-                  605.0
+                  610.0,
+                  376.0,
+                  837.0,
+                  603.0
                 ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 16.0,
+                  "through": true
+                }
+              ],
+              "Counterbore": [
+                {
+                  "diameter_mm": 30.0,
+                  "depth_mm": 3.0
+                }
+              ],
+              "Boss": [
+                {
+                  "diameter_mm": 50.0,
+                  "height_mm": 20.0
+                }
               ]
             },
             "counts": {
@@ -673,8 +861,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 432,
+              "input_tokens": 6207,
+              "output_tokens": 487,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -693,14 +881,18 @@
           "size_kb": 57.5,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "cam_profile_disc.png",
-      "seconds": 5.49,
+      "seconds": 4.57,
       "result": {
         "success": true,
         "features": [
@@ -734,28 +926,28 @@
         "partial_features": [],
         "evidence": {
           "Hole": [
-            "geometry: \u00d820 H7 THRU circle in front view",
-            "annotation: central circle with centerline, \u00d820 THRU"
+            "geometry: \u00d820 H7 THRU circle front view",
+            "annotation: \u00d820 H7 THRU circle front view"
           ],
           "Bore": [
             "geometry: \u00d820 H7 precision bore",
-            "annotation: \u00d820 H7 THRU precision bore"
+            "annotation: \u00d820 H7 bore, dashed in side"
           ],
           "Reamed_Hole": [
-            "geometry: H7 tolerance on \u00d820 hole",
-            "annotation: H7 tolerance on \u00d820 hole"
+            "geometry: H7 tolerance on \u00d820",
+            "annotation: H7 tolerance on \u00d820"
           ],
           "Keyway": [
             "geometry: KEYWAY 6 x 2.8 callout",
-            "annotation: note KEYWAY 6 x 2.8"
+            "annotation: KEYWAY 6 x 2.8 callout"
           ],
           "Contour_3D": [
-            "geometry: CAM PROFILE FREE-FORM SURFACE note",
-            "annotation: note CAM PROFILE: FREE-FORM SURFACE"
+            "geometry: note: free-form cam profile surface",
+            "annotation: note: free-form cam profile surface"
           ],
           "Eccentric": [
             "geometry: cam profile offset from bore axis",
-            "annotation: cam profile offset from bore axis"
+            "annotation: cam profile offset about bore axis"
           ],
           "Face": [
             "geometry: flat disc faces in side view",
@@ -778,7 +970,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Cam disc with free-form profile, \u00d820 H7 bore and 6x2.8 keyway.",
+        "notes": "Cam disc with free-form profile, H7 keyed bore, profile tolerance 0.02.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
@@ -789,7 +981,11 @@
                 679.0,
                 604.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 20.0,
+                "through": true
+              }
             }
           ],
           "Keyway": [
@@ -800,7 +996,11 @@
                 648.0,
                 516.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "depth_mm": 2.8,
+                "width_mm": 6.0
+              }
             }
           ]
         },
@@ -843,14 +1043,28 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 20.0,
+                  "through": true
+                }
+              ],
+              "Keyway": [
+                {
+                  "depth_mm": 2.8,
+                  "width_mm": 6.0
+                }
+              ]
+            },
             "counts": {
               "Hole": 1,
               "Keyway": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 459,
+              "input_tokens": 6198,
+              "output_tokens": 491,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -886,14 +1100,28 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 20.0,
+                  "through": true
+                }
+              ],
+              "Keyway": [
+                {
+                  "depth_mm": 2.8,
+                  "width_mm": 6.0
+                }
+              ]
+            },
             "counts": {
               "Hole": 1,
               "Keyway": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 462,
+              "input_tokens": 6207,
+              "output_tokens": 492,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -912,14 +1140,18 @@
           "size_kb": 64.0,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "engraved_id_plate.png",
-      "seconds": 13.46,
+      "seconds": 4.4,
       "result": {
         "success": true,
         "features": [
@@ -944,8 +1176,8 @@
         "partial_features": [],
         "evidence": {
           "Hole": [
-            "geometry: 4x \u00d87 THRU circles in top view",
-            "annotation: 4x \u00d87 THRU, four circles top view"
+            "geometry: 4x \u00d87 THRU circles top view",
+            "annotation: 4x \u00d87 THRU, circles in top view"
           ],
           "Chamfer": [
             "geometry: note C0.5 ALL EDGES",
@@ -956,8 +1188,8 @@
             "annotation: ENGRAVE TEXT 0.3 DP note"
           ],
           "Face": [
-            "geometry: Ra 0.8 finish symbol front view",
-            "annotation: Ra 0.8 symbol on front view"
+            "geometry: Ra 0.8 symbol front view",
+            "annotation: Ra 0.8 finish symbol front view"
           ]
         },
         "part_type": "prismatic",
@@ -968,7 +1200,7 @@
           "tolerance_raw": "\u00b10.5 mm"
         },
         "dimensions": {
-          "diameter_mm": 7.0,
+          "diameter_mm": null,
           "length_mm": null,
           "width_mm": null,
           "depth_mm": 6.0
@@ -976,7 +1208,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Aluminum ID plate, 6 mm thick, four \u00d87 through holes, engraved text, chamfered edges.",
+        "notes": "Aluminum ID plate, 6 mm thick, four through holes, engraved serif text.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
@@ -985,18 +1217,26 @@
                 443.0,
                 368.0,
                 477.0,
-                401.0
+                401.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 7.0,
+                "through": true
+              }
             },
             {
               "box": [
                 1016.0,
                 368.0,
                 1050.0,
-                401.0
+                401.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 7.0,
+                "through": true
+              }
             },
             {
               "box": [
@@ -1005,7 +1245,11 @@
                 477.0,
                 679.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 7.0,
+                "through": true
+              }
             },
             {
               "box": [
@@ -1014,7 +1258,11 @@
                 1050.0,
                 679.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 7.0,
+                "through": true
+              }
             }
           ]
         },
@@ -1063,13 +1311,33 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 7.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 7.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 7.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 7.0,
+                  "through": true
+                }
+              ]
+            },
             "counts": {
               "Hole": 4
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 423,
+              "input_tokens": 6198,
+              "output_tokens": 479,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -1090,13 +1358,13 @@
                   443.0,
                   368.0,
                   477.0,
-                  401.0
+                  402.0
                 ],
                 [
                   1016.0,
                   368.0,
                   1050.0,
-                  401.0
+                  402.0
                 ],
                 [
                   443.0,
@@ -1112,13 +1380,33 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 7.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 7.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 7.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 7.0,
+                  "through": true
+                }
+              ]
+            },
             "counts": {
               "Hole": 4
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 418,
+              "input_tokens": 6207,
+              "output_tokens": 499,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -1137,14 +1425,18 @@
           "size_kb": 55.8,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "flange_plate.png",
-      "seconds": 5.42,
+      "seconds": 5.55,
       "result": {
         "success": true,
         "features": [
@@ -1197,7 +1489,7 @@
           "material": "Steel",
           "tolerance": "0.1mm",
           "material_raw": "Steel",
-          "tolerance_raw": "\u00b10.1mm"
+          "tolerance_raw": "\u00b10.1 mm"
         },
         "dimensions": {
           "diameter_mm": null,
@@ -1208,45 +1500,61 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Steel flange plate 130x100x12 with two countersunk and two counterbored holes, chamfered corner.",
+        "notes": "Steel flange plate 130x100x12 with two countersunk and two counterbored through holes.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
             {
               "box": [
-                473.0,
-                353.0,
-                519.0,
-                399.0
+                472.5,
+                352.5,
+                519.5,
+                399.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 10.0,
+                "through": true
+              }
             },
             {
               "box": [
-                882.0,
-                353.0,
-                928.0,
-                399.0
+                881.5,
+                352.5,
+                928.5,
+                399.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 10.0,
+                "through": true
+              }
             },
             {
               "box": [
-                473.0,
-                626.0,
-                519.0,
-                672.0
+                472.5,
+                625.5,
+                519.5,
+                672.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 10.0,
+                "through": true
+              }
             },
             {
               "box": [
-                882.0,
-                626.0,
-                928.0,
-                672.0
+                881.5,
+                625.5,
+                928.5,
+                672.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 10.0,
+                "through": true
+              }
             }
           ],
           "Counterbore": [
@@ -1257,7 +1565,11 @@
                 538.0,
                 691.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 18.0,
+                "depth_mm": 6.0
+              }
             },
             {
               "box": [
@@ -1266,7 +1578,11 @@
                 947.0,
                 691.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 18.0,
+                "depth_mm": 6.0
+              }
             }
           ],
           "Countersink": [
@@ -1277,7 +1593,10 @@
                 533.0,
                 413.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 16.0
+              }
             },
             {
               "box": [
@@ -1286,7 +1605,10 @@
                 942.0,
                 413.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 16.0
+              }
             }
           ]
         },
@@ -1366,6 +1688,44 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                }
+              ],
+              "Countersink": [
+                {
+                  "diameter_mm": 16.0
+                },
+                {
+                  "diameter_mm": 16.0
+                }
+              ],
+              "Counterbore": [
+                {
+                  "diameter_mm": 18.0,
+                  "depth_mm": 6.0
+                },
+                {
+                  "diameter_mm": 18.0,
+                  "depth_mm": 6.0
+                }
+              ]
+            },
             "counts": {
               "Hole": 4,
               "Countersink": 2,
@@ -1373,8 +1733,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 563,
+              "input_tokens": 6198,
+              "output_tokens": 698,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -1393,28 +1753,28 @@
             "instances": {
               "Hole": [
                 [
-                  473.0,
-                  353.0,
-                  519.0,
-                  399.0
+                  472.0,
+                  352.0,
+                  520.0,
+                  400.0
                 ],
                 [
-                  882.0,
-                  353.0,
-                  928.0,
-                  399.0
+                  881.0,
+                  352.0,
+                  929.0,
+                  400.0
                 ],
                 [
-                  473.0,
-                  626.0,
-                  519.0,
-                  672.0
+                  472.0,
+                  625.0,
+                  520.0,
+                  673.0
                 ],
                 [
-                  882.0,
-                  626.0,
-                  928.0,
-                  672.0
+                  881.0,
+                  625.0,
+                  929.0,
+                  673.0
                 ]
               ],
               "Countersink": [
@@ -1446,6 +1806,44 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                }
+              ],
+              "Countersink": [
+                {
+                  "diameter_mm": 16.0
+                },
+                {
+                  "diameter_mm": 16.0
+                }
+              ],
+              "Counterbore": [
+                {
+                  "diameter_mm": 18.0,
+                  "depth_mm": 6.0
+                },
+                {
+                  "diameter_mm": 18.0,
+                  "depth_mm": 6.0
+                }
+              ]
+            },
             "counts": {
               "Hole": 4,
               "Countersink": 2,
@@ -1453,8 +1851,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 538,
+              "input_tokens": 6207,
+              "output_tokens": 693,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -1473,14 +1871,18 @@
           "size_kb": 64.7,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "flanged_bushing.png",
-      "seconds": 3.75,
+      "seconds": 4.35,
       "result": {
         "success": true,
         "features": [
@@ -1514,16 +1916,16 @@
         "partial_features": [],
         "evidence": {
           "Hole": [
-            "geometry: \u00d820 THRU, inner circle end view",
-            "annotation: \u00d820 THRU, inner circle end view"
+            "geometry: \u00d820 THRU, circle in end view",
+            "annotation: \u00d820 THRU, dashed lines and circle"
           ],
           "Counterbore": [
-            "geometry: CBORE \u00d830 x 10 DP",
-            "annotation: CBORE \u00d830 x 10 DP"
+            "geometry: CBORE \u00d830 x 10 DP callout",
+            "annotation: CBORE \u00d830 x 10 DP callout"
           ],
           "Chamfer": [
             "geometry: C1.5 at shank end",
-            "annotation: C1.5 callout at shank end"
+            "annotation: C1.5 at shaft end"
           ],
           "Step": [
             "geometry: flange and smaller shank diameters",
@@ -1531,14 +1933,14 @@
           ],
           "Turning": [
             "geometry: cylindrical shank outer surface",
-            "annotation: cylindrical shank outer surface"
+            "annotation: cylindrical shank in front view"
           ],
           "Face": [
-            "geometry: Ra 1.6 on flange face",
+            "geometry: Ra 1.6 finish symbol on flange",
             "annotation: Ra 1.6 surface finish symbol"
           ],
           "Bore": [
-            "geometry: \u00d820 through bore of bushing",
+            "geometry: through bore of bushing",
             "annotation: through bore of bushing"
           ]
         },
@@ -1553,34 +1955,42 @@
           "diameter_mm": null,
           "length_mm": null,
           "width_mm": null,
-          "depth_mm": 10.0
+          "depth_mm": null
         },
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Brass flanged bushing with counterbored through hole and chamfered shank end.",
+        "notes": "Flanged brass bushing with counterbored through bore and chamfered shank end.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
             {
               "box": [
                 1200.0,
-                511.0,
+                512.0,
                 1293.0,
                 604.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 20.0,
+                "through": true
+              }
             }
           ],
           "Counterbore": [
             {
               "box": [
-                1177.0,
-                488.0,
-                1316.0,
-                627.0
+                1178.0,
+                489.0,
+                1315.0,
+                626.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 30.0,
+                "depth_mm": 10.0
+              }
             }
           ]
         },
@@ -1609,18 +2019,32 @@
               "Hole": [
                 [
                   1200.0,
-                  511.0,
+                  512.0,
                   1293.0,
                   604.0
                 ]
               ],
               "Counterbore": [
                 [
-                  1177.0,
-                  488.0,
-                  1316.0,
+                  1178.0,
+                  489.0,
+                  1315.0,
                   627.0
                 ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 20.0,
+                  "through": true
+                }
+              ],
+              "Counterbore": [
+                {
+                  "diameter_mm": 30.0,
+                  "depth_mm": 10.0
+                }
               ]
             },
             "counts": {
@@ -1629,8 +2053,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 416,
+              "input_tokens": 6198,
+              "output_tokens": 479,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -1652,18 +2076,32 @@
               "Hole": [
                 [
                   1200.0,
-                  511.0,
+                  512.0,
                   1293.0,
                   604.0
                 ]
               ],
               "Counterbore": [
                 [
-                  1177.0,
-                  488.0,
-                  1316.0,
-                  627.0
+                  1178.0,
+                  489.0,
+                  1315.0,
+                  626.0
                 ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 20.0,
+                  "through": true
+                }
+              ],
+              "Counterbore": [
+                {
+                  "diameter_mm": 30.0,
+                  "depth_mm": 10.0
+                }
               ]
             },
             "counts": {
@@ -1672,8 +2110,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 416,
+              "input_tokens": 6207,
+              "output_tokens": 462,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -1692,14 +2130,18 @@
           "size_kb": 65.4,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "gear_blank.png",
-      "seconds": 3.97,
+      "seconds": 4.38,
       "result": {
         "success": true,
         "features": [
@@ -1757,8 +2199,8 @@
             "annotation: Ra 1.6 symbol on side face"
           ],
           "Turning": [
-            "geometry: disc blank turned, side view",
-            "annotation: gear blank outer diameter, side view"
+            "geometry: disc gear blank outer diameter",
+            "annotation: gear blank disc outer diameter"
           ]
         },
         "part_type": "rotational",
@@ -1766,10 +2208,10 @@
           "material": "Steel",
           "tolerance": "0.01mm",
           "material_raw": "Steel",
-          "tolerance_raw": "\u00b10.01mm"
+          "tolerance_raw": "\u00b10.01 mm"
         },
         "dimensions": {
-          "diameter_mm": 96.0,
+          "diameter_mm": null,
           "length_mm": null,
           "width_mm": null,
           "depth_mm": null
@@ -1777,18 +2219,22 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Spur gear m3 z32 with \u00d824 H7 keyed bore; pitch diameter 96 mm computed.",
+        "notes": "Spur gear m3 z32 with \u00d824 H7 keyed bore; pitch diameter 96 mm implied.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
             {
               "box": [
-                555.0,
-                503.0,
+                554.5,
+                502.5,
                 665.0,
                 613.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 24.0,
+                "through": true
+              }
             }
           ],
           "Keyway": [
@@ -1797,9 +2243,13 @@
                 591.0,
                 489.0,
                 630.0,
-                507.5
+                508.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "depth_mm": 3.3,
+                "width_mm": 8.0
+              }
             }
           ]
         },
@@ -1827,8 +2277,8 @@
             "instances": {
               "Hole": [
                 [
-                  555.0,
-                  503.0,
+                  554.0,
+                  502.0,
                   665.0,
                   613.0
                 ]
@@ -1838,8 +2288,22 @@
                   591.0,
                   489.0,
                   630.0,
-                  507.0
+                  508.0
                 ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 24.0,
+                  "through": true
+                }
+              ],
+              "Keyway": [
+                {
+                  "depth_mm": 3.3,
+                  "width_mm": 8.0
+                }
               ]
             },
             "counts": {
@@ -1848,8 +2312,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 441,
+              "input_tokens": 6198,
+              "output_tokens": 484,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -1885,14 +2349,28 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 24.0,
+                  "through": true
+                }
+              ],
+              "Keyway": [
+                {
+                  "depth_mm": 3.3,
+                  "width_mm": 8.0
+                }
+              ]
+            },
             "counts": {
               "Hole": 1,
               "Keyway": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 459,
+              "input_tokens": 6207,
+              "output_tokens": 484,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -1911,59 +2389,63 @@
           "size_kb": 91.0,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "hex_bolt.png",
-      "seconds": 3.12,
+      "seconds": 3.39,
       "result": {
         "success": true,
         "features": [
           "Thread",
           "Chamfer",
           "Turning",
-          "Face",
-          "Step"
+          "Step",
+          "Face"
         ],
         "rejected_features": [],
         "sample_agreement": {
           "Thread": 2,
           "Chamfer": 2,
           "Turning": 2,
-          "Face": 2,
-          "Step": 2
+          "Step": 2,
+          "Face": 2
         },
         "unanimous_features": [
           "Thread",
           "Chamfer",
           "Turning",
-          "Face",
-          "Step"
+          "Step",
+          "Face"
         ],
         "partial_features": [],
         "evidence": {
           "Thread": [
-            "geometry: callout M16x2.0 - 6g",
-            "annotation: callout M16x2.0 - 6g"
+            "geometry: callout M16x2.0 - 6g, thread lines",
+            "annotation: callout M16x2.0 - 6g on shank"
           ],
           "Chamfer": [
             "geometry: C1.5 at shank end",
             "annotation: C1.5 at shank end"
           ],
           "Turning": [
-            "geometry: cylindrical shank front view",
+            "geometry: cylindrical shank in front view",
             "annotation: cylindrical shank, front view"
+          ],
+          "Step": [
+            "geometry: head larger than shank diameter",
+            "annotation: head larger than shank diameter"
           ],
           "Face": [
             "geometry: Ra 1.6 finish symbol on head",
             "annotation: Ra 1.6 finish symbol on head"
-          ],
-          "Step": [
-            "geometry: head larger than shank diameter",
-            "annotation: head to shank shoulder"
           ]
         },
         "part_type": "rotational",
@@ -1982,7 +2464,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "M16 hex bolt, 90 mm shank, A/F 24 hex head, C1.5 end chamfer.",
+        "notes": "M16 hex bolt, 90 mm shank, A/F 24 head, C1.5 end chamfer.",
         "passes_succeeded": 2,
         "instances": {},
         "counts": {},
@@ -1998,15 +2480,16 @@
               "Thread",
               "Chamfer",
               "Turning",
-              "Face",
-              "Step"
+              "Step",
+              "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 316,
+              "input_tokens": 6198,
+              "output_tokens": 322,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2023,11 +2506,12 @@
               "Step"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 316,
+              "input_tokens": 6207,
+              "output_tokens": 318,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2046,14 +2530,18 @@
           "size_kb": 44.9,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "internally_threaded_bushing.png",
-      "seconds": 4.53,
+      "seconds": 4.04,
       "result": {
         "success": true,
         "features": [
@@ -2073,7 +2561,7 @@
           "Chamfer": 2,
           "Face": 2,
           "Turning": 2,
-          "Bore": 2
+          "Bore": 1
         },
         "unanimous_features": [
           "Hole",
@@ -2081,38 +2569,38 @@
           "Internal_Thread",
           "Chamfer",
           "Face",
-          "Turning",
+          "Turning"
+        ],
+        "partial_features": [
           "Bore"
         ],
-        "partial_features": [],
         "evidence": {
           "Hole": [
             "geometry: central circle in end view",
-            "annotation: center circle in end view"
+            "annotation: central circle in end view"
           ],
           "Thread": [
             "geometry: note M20x1.5 THRU",
-            "annotation: note M20x1.5 THRU"
+            "annotation: M20x1.5 THRU, partial arc end view"
           ],
           "Internal_Thread": [
-            "geometry: M20x1.5 THRU, partial arc end view",
-            "annotation: M20x1.5 THRU, partial arc end view"
+            "geometry: M20x1.5 THRU, dashed bore lines",
+            "annotation: M20x1.5 THRU callout"
           ],
           "Chamfer": [
             "geometry: note C1.5 BOTH ENDS",
-            "annotation: note C1.5 BOTH ENDS"
+            "annotation: C1.5 BOTH ENDS note"
           ],
           "Face": [
             "geometry: Ra 1.6 on both end faces",
             "annotation: Ra 1.6 on both end faces"
           ],
           "Turning": [
-            "geometry: plain cylindrical OD, front view",
+            "geometry: plain cylindrical OD, bushing",
             "annotation: plain cylindrical outer surface"
           ],
           "Bore": [
-            "geometry: through internal cylinder, hidden lines",
-            "annotation: through bore, hidden lines front view"
+            "geometry: through internal cylinder of bushing"
           ]
         },
         "part_type": "rotational",
@@ -2131,18 +2619,22 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Brass bushing 80 mm long with M20x1.5 through internal thread and C1.5 chamfers.",
+        "notes": "Brass bushing, 80 long, M20x1.5 through internal thread, chamfered ends with Ra1.6 faces. (combined from 2 passes; not every feature was seen in every pass)",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
             {
               "box": [
-                1223.0,
-                511.5,
+                1222.5,
+                511.0,
                 1316.0,
-                604.0
+                603.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 20.0,
+                "through": true
+              }
             }
           ]
         },
@@ -2169,11 +2661,19 @@
             "instances": {
               "Hole": [
                 [
-                  1223.0,
+                  1222.0,
                   511.0,
                   1316.0,
-                  604.0
+                  603.0
                 ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 20.0,
+                  "through": true
+                }
               ]
             },
             "counts": {
@@ -2181,8 +2681,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 415,
+              "input_tokens": 6198,
+              "output_tokens": 434,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2193,21 +2693,28 @@
             "success": true,
             "features": [
               "Hole",
-              "Thread",
               "Internal_Thread",
+              "Thread",
               "Chamfer",
               "Face",
-              "Turning",
-              "Bore"
+              "Turning"
             ],
             "instances": {
               "Hole": [
                 [
                   1223.0,
-                  512.0,
+                  511.0,
                   1316.0,
                   604.0
                 ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 20.0,
+                  "through": true
+                }
               ]
             },
             "counts": {
@@ -2215,8 +2722,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 415,
+              "input_tokens": 6207,
+              "output_tokens": 412,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2235,14 +2742,18 @@
           "size_kb": 56.2,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "keyed_shaft.png",
-      "seconds": 3.38,
+      "seconds": 4.61,
       "result": {
         "success": true,
         "features": [
@@ -2260,41 +2771,41 @@
           "Keyway": 2,
           "Chamfer": 2,
           "Face": 2,
-          "Slot": 1
+          "Slot": 2
         },
         "unanimous_features": [
           "Turning",
           "Step",
           "Keyway",
           "Chamfer",
-          "Face"
-        ],
-        "partial_features": [
+          "Face",
           "Slot"
         ],
+        "partial_features": [],
         "evidence": {
           "Turning": [
-            "geometry: \u00d830 h6 cylindrical journals",
-            "annotation: cylindrical shaft \u00d830 h6 and \u00d840"
+            "geometry: cylindrical shaft \u00d830 h6 and \u00d840",
+            "annotation: \u00d830 h6 cylindrical shaft surfaces"
           ],
           "Step": [
-            "geometry: \u00d830 ends, \u00d840 center shoulder",
-            "annotation: diameters \u00d830 and \u00d840 shoulders"
+            "geometry: \u00d830 ends, \u00d840 center shoulders",
+            "annotation: \u00d840 center collar, \u00d830 ends"
           ],
           "Keyway": [
             "geometry: KEYWAY 10 x 5 DP x 40",
             "annotation: KEYWAY 10 x 5 DP x 40"
           ],
           "Chamfer": [
-            "geometry: C1 BOTH ENDS note",
-            "annotation: note C1 BOTH ENDS"
+            "geometry: note C1 BOTH ENDS",
+            "annotation: C1 BOTH ENDS"
           ],
           "Face": [
-            "geometry: flat end faces, Ra 1.6 symbol",
-            "annotation: machined shaft end faces"
+            "geometry: flat shaft end faces",
+            "annotation: Ra 1.6 finish symbol; end faces"
           ],
           "Slot": [
-            "geometry: obround keyway outline front view"
+            "geometry: obround keyway outline front view",
+            "annotation: obround keyway outline in front view"
           ]
         },
         "part_type": "rotational",
@@ -2302,7 +2813,7 @@
           "material": "Steel",
           "tolerance": "0.02mm",
           "material_raw": "Steel",
-          "tolerance_raw": "\u00b10.02mm"
+          "tolerance_raw": "0.02mm"
         },
         "dimensions": {
           "diameter_mm": 40.0,
@@ -2313,7 +2824,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Stepped keyed steel shaft with Ra 1.6 finish on \u00d830 h6 journals. (combined from 2 passes; not every feature was seen in every pass)",
+        "notes": "Stepped keyed shaft with \u00d840 collar, \u00d830 h6 journals, and chamfered ends.",
         "passes_succeeded": 2,
         "instances": {
           "Keyway": [
@@ -2324,7 +2835,12 @@
                 770.0,
                 581.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "depth_mm": 5.0,
+                "length_mm": 40.0,
+                "width_mm": 10.0
+              }
             }
           ]
         },
@@ -2357,13 +2873,22 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Keyway": [
+                {
+                  "depth_mm": 5.0,
+                  "length_mm": 40.0,
+                  "width_mm": 10.0
+                }
+              ]
+            },
             "counts": {
               "Keyway": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 385,
+              "input_tokens": 6198,
+              "output_tokens": 431,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2377,7 +2902,8 @@
               "Step",
               "Keyway",
               "Chamfer",
-              "Face"
+              "Face",
+              "Slot"
             ],
             "instances": {
               "Keyway": [
@@ -2389,13 +2915,22 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Keyway": [
+                {
+                  "depth_mm": 5.0,
+                  "length_mm": 40.0,
+                  "width_mm": 10.0
+                }
+              ]
+            },
             "counts": {
               "Keyway": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 365,
+              "input_tokens": 6207,
+              "output_tokens": 433,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2414,14 +2949,18 @@
           "size_kb": 52.4,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "knurled_grip_handle.png",
-      "seconds": 3.14,
+      "seconds": 3.48,
       "result": {
         "success": true,
         "features": [
@@ -2449,24 +2988,24 @@
         "partial_features": [],
         "evidence": {
           "Knurl": [
-            "geometry: DIAMOND KNURL P1.0 x 55 callout",
+            "geometry: DIAMOND KNURL P1.0 x 55 note",
             "annotation: DIAMOND KNURL P1.0 x 55 note"
           ],
           "Step": [
-            "geometry: \u00d832 to \u00d820 shoulder in front view",
-            "annotation: \u00d832 to \u00d820 shoulder"
+            "geometry: \u00d832 to \u00d820 shoulder",
+            "annotation: \u00d832 and \u00d820 diameters"
           ],
           "Turning": [
             "geometry: \u00d820 and \u00d832 cylindrical surfaces",
-            "annotation: \u00d832 and \u00d820 cylindrical surfaces"
+            "annotation: cylindrical \u00d820 and \u00d832 surfaces"
           ],
           "Chamfer": [
-            "geometry: C1 note at shaft end",
+            "geometry: C1 callout at shaft end",
             "annotation: C1 callout at shaft end"
           ],
           "Face": [
-            "geometry: Ra 1.6 finish symbol, flat ends",
-            "annotation: flat end faces, Ra 1.6 symbol"
+            "geometry: Ra 1.6 finish symbol, end faces",
+            "annotation: Ra 1.6 finish symbol, flat ends"
           ]
         },
         "part_type": "rotational",
@@ -2485,7 +3024,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Stepped aluminum grip handle with diamond knurl on \u00d832 section and chamfered ends.",
+        "notes": "Stepped aluminum knurled grip handle, \u00d832 knurled body and \u00d820 shank, 120 long.",
         "passes_succeeded": 2,
         "instances": {},
         "counts": {},
@@ -2505,11 +3044,12 @@
               "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 349,
+              "input_tokens": 6198,
+              "output_tokens": 341,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2520,17 +3060,18 @@
             "success": true,
             "features": [
               "Knurl",
-              "Chamfer",
               "Step",
               "Turning",
+              "Chamfer",
               "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 328,
+              "input_tokens": 6207,
+              "output_tokens": 346,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2549,14 +3090,18 @@
           "size_kb": 59.6,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "mounting_bracket.png",
-      "seconds": 3.32,
+      "seconds": 3.86,
       "result": {
         "success": true,
         "features": [
@@ -2593,8 +3138,8 @@
             "annotation: note C2 ALL OUTER EDGES"
           ],
           "Face": [
-            "geometry: Ra 1.6 symbol on front view",
-            "annotation: Ra 1.6 symbol on front view top"
+            "geometry: Ra 1.6 symbol on front view top",
+            "annotation: Ra 1.6 symbol on front view top face"
           ]
         },
         "part_type": "prismatic",
@@ -2613,7 +3158,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Aluminum mounting plate with two through holes, one through slot, C2 chamfered edges.",
+        "notes": "Aluminum mounting plate with a through slot, two through holes, chamfered edges and a finished face.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
@@ -2624,7 +3169,11 @@
                 543.0,
                 641.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 10.0,
+                "through": true
+              }
             },
             {
               "box": [
@@ -2633,7 +3182,11 @@
                 998.0,
                 641.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 10.0,
+                "through": true
+              }
             }
           ],
           "Slot": [
@@ -2642,9 +3195,14 @@
                 540.0,
                 411.0,
                 816.0,
-                467.0
+                467.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "length_mm": 60.0,
+                "width_mm": 12.0,
+                "through": true
+              }
             }
           ]
         },
@@ -2690,14 +3248,33 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                }
+              ],
+              "Slot": [
+                {
+                  "length_mm": 60.0,
+                  "width_mm": 12.0,
+                  "through": true
+                }
+              ]
+            },
             "counts": {
               "Hole": 2,
               "Slot": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 366,
+              "input_tokens": 6198,
+              "output_tokens": 434,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2732,8 +3309,27 @@
                   540.0,
                   411.0,
                   816.0,
-                  467.0
+                  468.0
                 ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 10.0,
+                  "through": true
+                }
+              ],
+              "Slot": [
+                {
+                  "length_mm": 60.0,
+                  "width_mm": 12.0,
+                  "through": true
+                }
               ]
             },
             "counts": {
@@ -2742,8 +3338,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 367,
+              "input_tokens": 6207,
+              "output_tokens": 437,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -2762,14 +3358,18 @@
           "size_kb": 46.0,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "pocketed_housing.png",
-      "seconds": 4.68,
+      "seconds": 6.13,
       "result": {
         "success": true,
         "features": [
@@ -2800,12 +3400,12 @@
         "partial_features": [],
         "evidence": {
           "Hole": [
-            "geometry: 4x \u00d88 THRU callout",
-            "annotation: 4x \u00d88 THRU callout"
+            "geometry: 4x \u00d88 THRU callout, top view",
+            "annotation: 4x \u00d88 THRU, circles in top view"
           ],
           "Counterbore": [
-            "geometry: CBORE \u00d814 x 8 DP",
-            "annotation: CBORE \u00d814 x 8 DP"
+            "geometry: CBORE \u00d814 x 8 DP, concentric circles",
+            "annotation: CBORE \u00d814 x 8 DP note"
           ],
           "Pocket": [
             "geometry: POCKET 70 x 45 x 15 DP",
@@ -2816,12 +3416,12 @@
             "annotation: R6 CORNERS on pocket"
           ],
           "Chamfer": [
-            "geometry: C1 ALL EDGES note",
+            "geometry: note C1 ALL EDGES",
             "annotation: C1 ALL EDGES note"
           ],
           "Face": [
             "geometry: flat top face of plate",
-            "annotation: flat top face of plate"
+            "annotation: flat machined top face of plate"
           ]
         },
         "part_type": "prismatic",
@@ -2840,45 +3440,61 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Aluminum plate with central pocket and four counterbored through holes; overall size not dimensioned.",
+        "notes": "Aluminum plate with central R6 pocket and four counterbored through holes; overall size not dimensioned.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
             {
               "box": [
-                454.5,
+                455.0,
                 334.0,
                 492.0,
-                372.0
+                371.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             },
             {
               "box": [
                 955.0,
                 334.0,
-                992.5,
-                372.0
+                992.0,
+                371.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             },
             {
               "box": [
-                454.5,
+                455.0,
                 630.0,
                 492.0,
-                668.0
+                667.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             },
             {
               "box": [
                 955.0,
                 630.0,
-                992.5,
-                668.0
+                992.0,
+                667.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             }
           ],
           "Counterbore": [
@@ -2889,7 +3505,11 @@
                 506.0,
                 385.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 14.0,
+                "depth_mm": 8.0
+              }
             },
             {
               "box": [
@@ -2898,7 +3518,11 @@
                 1006.0,
                 385.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 14.0,
+                "depth_mm": 8.0
+              }
             },
             {
               "box": [
@@ -2907,7 +3531,11 @@
                 506.0,
                 681.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 14.0,
+                "depth_mm": 8.0
+              }
             },
             {
               "box": [
@@ -2916,18 +3544,27 @@
                 1006.0,
                 681.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 14.0,
+                "depth_mm": 8.0
+              }
             }
           ],
           "Pocket": [
             {
               "box": [
                 563.5,
-                398.0,
+                397.5,
                 883.5,
                 603.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "depth_mm": 15.0,
+                "length_mm": 70.0,
+                "width_mm": 45.0
+              }
             }
           ]
         },
@@ -2943,6 +3580,138 @@
         "per_pass": [
           {
             "pass": "geometry",
+            "success": true,
+            "features": [
+              "Hole",
+              "Counterbore",
+              "Pocket",
+              "Fillet",
+              "Chamfer",
+              "Face"
+            ],
+            "instances": {
+              "Hole": [
+                [
+                  455.0,
+                  334.0,
+                  492.0,
+                  371.0
+                ],
+                [
+                  955.0,
+                  334.0,
+                  992.0,
+                  371.0
+                ],
+                [
+                  455.0,
+                  630.0,
+                  492.0,
+                  667.0
+                ],
+                [
+                  955.0,
+                  630.0,
+                  992.0,
+                  667.0
+                ]
+              ],
+              "Counterbore": [
+                [
+                  441.0,
+                  321.0,
+                  506.0,
+                  385.0
+                ],
+                [
+                  941.0,
+                  321.0,
+                  1006.0,
+                  385.0
+                ],
+                [
+                  441.0,
+                  616.0,
+                  506.0,
+                  681.0
+                ],
+                [
+                  941.0,
+                  616.0,
+                  1006.0,
+                  681.0
+                ]
+              ],
+              "Pocket": [
+                [
+                  564.0,
+                  398.0,
+                  883.0,
+                  603.0
+                ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                }
+              ],
+              "Counterbore": [
+                {
+                  "diameter_mm": 14.0,
+                  "depth_mm": 8.0
+                },
+                {
+                  "diameter_mm": 14.0,
+                  "depth_mm": 8.0
+                },
+                {
+                  "diameter_mm": 14.0,
+                  "depth_mm": 8.0
+                },
+                {
+                  "diameter_mm": 14.0,
+                  "depth_mm": 8.0
+                }
+              ],
+              "Pocket": [
+                {
+                  "depth_mm": 15.0,
+                  "length_mm": 70.0,
+                  "width_mm": 45.0
+                }
+              ]
+            },
+            "counts": {
+              "Hole": 4,
+              "Counterbore": 4,
+              "Pocket": 1
+            },
+            "usage": {
+              "model": "claude-opus-5-5",
+              "input_tokens": 6198,
+              "output_tokens": 809,
+              "stop_reason": "end_turn"
+            },
+            "error": null,
+            "error_type": null
+          },
+          {
+            "pass": "annotation",
             "success": true,
             "features": [
               "Hole",
@@ -3008,97 +3777,55 @@
               "Pocket": [
                 [
                   563.0,
-                  398.0,
+                  397.0,
                   884.0,
                   604.0
                 ]
               ]
             },
-            "counts": {
-              "Hole": 4,
-              "Counterbore": 4,
-              "Pocket": 1
-            },
-            "usage": {
-              "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 574,
-              "stop_reason": "end_turn"
-            },
-            "error": null,
-            "error_type": null
-          },
-          {
-            "pass": "annotation",
-            "success": true,
-            "features": [
-              "Hole",
-              "Counterbore",
-              "Pocket",
-              "Fillet",
-              "Chamfer",
-              "Face"
-            ],
-            "instances": {
+            "instance_sizes": {
               "Hole": [
-                [
-                  454.0,
-                  334.0,
-                  492.0,
-                  372.0
-                ],
-                [
-                  955.0,
-                  334.0,
-                  993.0,
-                  372.0
-                ],
-                [
-                  454.0,
-                  630.0,
-                  492.0,
-                  668.0
-                ],
-                [
-                  955.0,
-                  630.0,
-                  993.0,
-                  668.0
-                ]
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                }
               ],
               "Counterbore": [
-                [
-                  441.0,
-                  321.0,
-                  506.0,
-                  385.0
-                ],
-                [
-                  941.0,
-                  321.0,
-                  1006.0,
-                  385.0
-                ],
-                [
-                  441.0,
-                  616.0,
-                  506.0,
-                  681.0
-                ],
-                [
-                  941.0,
-                  616.0,
-                  1006.0,
-                  681.0
-                ]
+                {
+                  "diameter_mm": 14.0,
+                  "depth_mm": 8.0
+                },
+                {
+                  "diameter_mm": 14.0,
+                  "depth_mm": 8.0
+                },
+                {
+                  "diameter_mm": 14.0,
+                  "depth_mm": 8.0
+                },
+                {
+                  "diameter_mm": 14.0,
+                  "depth_mm": 8.0
+                }
               ],
               "Pocket": [
-                [
-                  564.0,
-                  398.0,
-                  883.0,
-                  603.0
-                ]
+                {
+                  "depth_mm": 15.0,
+                  "length_mm": 70.0,
+                  "width_mm": 45.0
+                }
               ]
             },
             "counts": {
@@ -3108,8 +3835,8 @@
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 610,
+              "input_tokens": 6207,
+              "output_tokens": 807,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -3128,14 +3855,18 @@
           "size_kb": 58.8,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "precision_dowel_pin.png",
-      "seconds": 2.55,
+      "seconds": 2.73,
       "result": {
         "success": true,
         "features": [
@@ -3157,7 +3888,7 @@
         "partial_features": [],
         "evidence": {
           "Turning": [
-            "geometry: \u00d816 m6 cylindrical pin surface",
+            "geometry: \u00d816 m6 cylindrical pin outer surface",
             "annotation: \u00d816 m6 cylindrical pin surface"
           ],
           "Chamfer": [
@@ -3165,8 +3896,8 @@
             "annotation: note C1 BOTH ENDS"
           ],
           "Face": [
-            "geometry: Ra 0.4 symbols at both ends",
-            "annotation: Ra 0.4 symbols at end faces"
+            "geometry: Ra 0.4 symbols at both end faces",
+            "annotation: Ra 0.4 symbols at both ends"
           ]
         },
         "part_type": "rotational",
@@ -3185,7 +3916,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Precision steel dowel pin \u00d816 m6 x 100 with C1 chamfers both ends.",
+        "notes": "Precision steel dowel pin \u00d816 m6 x 100 with C1 chamfers and Ra 0.4 finish.",
         "passes_succeeded": 2,
         "instances": {},
         "counts": {},
@@ -3203,11 +3934,12 @@
               "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 249,
+              "input_tokens": 6198,
+              "output_tokens": 267,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -3222,11 +3954,12 @@
               "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 263,
+              "input_tokens": 6207,
+              "output_tokens": 271,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -3245,73 +3978,70 @@
           "size_kb": 42.3,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "sealed_housing_cover.png",
-      "seconds": 5.35,
+      "seconds": 5.84,
       "result": {
         "success": true,
         "features": [
           "Hole",
           "Bore",
-          "Face_Groove",
           "Chamfer",
+          "Face_Groove",
           "Face",
-          "Turning",
-          "Groove"
+          "Turning"
         ],
         "rejected_features": [],
         "sample_agreement": {
           "Hole": 2,
           "Bore": 2,
-          "Face_Groove": 2,
           "Chamfer": 2,
+          "Face_Groove": 2,
           "Face": 2,
-          "Turning": 2,
-          "Groove": 1
+          "Turning": 2
         },
         "unanimous_features": [
           "Hole",
           "Bore",
-          "Face_Groove",
           "Chamfer",
+          "Face_Groove",
           "Face",
           "Turning"
         ],
-        "partial_features": [
-          "Groove"
-        ],
+        "partial_features": [],
         "evidence": {
           "Hole": [
-            "geometry: 6x \u00d88 THRU EQ SP PCD 84",
-            "annotation: 6x \u00d88 THRU EQ SP PCD 84"
+            "geometry: 6x \u00d88 THRU on PCD 84",
+            "annotation: 6x \u00d88 THRU EQ SP on PCD 84"
           ],
           "Bore": [
             "geometry: \u00d830 THRU central bore",
-            "annotation: \u00d830 THRU center bore"
+            "annotation: \u00d830 THRU central bore"
+          ],
+          "Chamfer": [
+            "geometry: note C1.5",
+            "annotation: C1.5 callout on edge"
           ],
           "Face_Groove": [
             "geometry: O-RING GROOVE 6 WIDE x 4 DP",
             "annotation: O-RING GROOVE 6 WIDE x 4 DP"
           ],
-          "Chamfer": [
-            "geometry: C1.5 note on section edge",
-            "annotation: C1.5 note on section edge"
-          ],
           "Face": [
-            "geometry: Ra 0.8 symbol on face",
+            "geometry: Ra 0.8 on flat face",
             "annotation: Ra 0.8 on flat face"
           ],
           "Turning": [
-            "geometry: circular disc outer diameter",
-            "annotation: circular disc outer diameter"
-          ],
-          "Groove": [
-            "annotation: groove notches in section view"
+            "geometry: round disc outer diameter",
+            "annotation: round disc outer diameter"
           ]
         },
         "part_type": "rotational",
@@ -3329,73 +4059,101 @@
         },
         "warnings": [],
         "confidence": "high",
-        "model_confidence": "medium",
-        "notes": "Aluminum disc cover with central \u00d830 hole, 6 bolt holes, O-ring groove. (combined from 2 passes; not every feature was seen in every pass)",
+        "model_confidence": "high",
+        "notes": "Aluminum sealed housing cover disc with central bore, six bolt holes, face O-ring groove.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
             {
               "box": [
-                1132.0,
-                489.0,
-                1270.0,
+                1131.5,
+                488.5,
+                1270.5,
                 626.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 30.0,
+                "through": true
+              }
             },
             {
               "box": [
-                1087.0,
-                374.0,
-                1124.0,
+                1086.5,
+                373.5,
+                1124.5,
                 411.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             },
             {
               "box": [
-                1278.0,
-                374.0,
-                1315.0,
+                1277.5,
+                373.5,
+                1315.5,
                 411.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             },
             {
               "box": [
-                991.0,
-                539.0,
-                1028.5,
-                576.5
+                990.5,
+                538.5,
+                1029.0,
+                577.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             },
             {
               "box": [
                 1373.0,
-                539.0,
-                1411.0,
-                576.5
+                538.5,
+                1411.5,
+                577.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             },
             {
               "box": [
-                1087.0,
-                704.0,
-                1124.0,
+                1086.5,
+                703.5,
+                1124.5,
                 742.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             },
             {
               "box": [
-                1278.0,
-                704.0,
-                1315.0,
+                1277.5,
+                703.5,
+                1315.5,
                 742.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 8.0,
+                "through": true
+              }
             }
           ]
         },
@@ -3413,85 +4171,15 @@
             "features": [
               "Hole",
               "Bore",
-              "Face_Groove",
               "Chamfer",
+              "Face_Groove",
               "Face",
               "Turning"
             ],
             "instances": {
               "Hole": [
                 [
-                  1131.0,
-                  489.0,
-                  1270.0,
-                  627.0
-                ],
-                [
-                  1087.0,
-                  374.0,
-                  1124.0,
-                  411.0
-                ],
-                [
-                  1278.0,
-                  374.0,
-                  1315.0,
-                  411.0
-                ],
-                [
-                  991.0,
-                  539.0,
-                  1028.0,
-                  576.0
-                ],
-                [
-                  1373.0,
-                  539.0,
-                  1411.0,
-                  576.0
-                ],
-                [
-                  1087.0,
-                  704.0,
-                  1124.0,
-                  742.0
-                ],
-                [
-                  1278.0,
-                  704.0,
-                  1315.0,
-                  742.0
-                ]
-              ]
-            },
-            "counts": {
-              "Hole": 7
-            },
-            "usage": {
-              "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 600,
-              "stop_reason": "end_turn"
-            },
-            "error": null,
-            "error_type": null
-          },
-          {
-            "pass": "annotation",
-            "success": true,
-            "features": [
-              "Hole",
-              "Bore",
-              "Chamfer",
-              "Face_Groove",
-              "Groove",
-              "Face",
-              "Turning"
-            ],
-            "instances": {
-              "Hole": [
-                [
-                  1133.0,
+                  1132.0,
                   489.0,
                   1270.0,
                   626.0
@@ -3534,13 +4222,146 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 30.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                }
+              ]
+            },
             "counts": {
               "Hole": 7
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 601,
+              "input_tokens": 6198,
+              "output_tokens": 704,
+              "stop_reason": "end_turn"
+            },
+            "error": null,
+            "error_type": null
+          },
+          {
+            "pass": "annotation",
+            "success": true,
+            "features": [
+              "Hole",
+              "Bore",
+              "Face_Groove",
+              "Chamfer",
+              "Face",
+              "Turning"
+            ],
+            "instances": {
+              "Hole": [
+                [
+                  1086.0,
+                  373.0,
+                  1125.0,
+                  411.0
+                ],
+                [
+                  1277.0,
+                  373.0,
+                  1316.0,
+                  411.0
+                ],
+                [
+                  990.0,
+                  538.0,
+                  1029.0,
+                  577.0
+                ],
+                [
+                  1373.0,
+                  538.0,
+                  1412.0,
+                  577.0
+                ],
+                [
+                  1086.0,
+                  703.0,
+                  1125.0,
+                  742.0
+                ],
+                [
+                  1277.0,
+                  703.0,
+                  1316.0,
+                  742.0
+                ],
+                [
+                  1131.0,
+                  488.0,
+                  1271.0,
+                  627.0
+                ]
+              ]
+            },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 8.0,
+                  "through": true
+                },
+                {
+                  "diameter_mm": 30.0,
+                  "through": true
+                }
+              ]
+            },
+            "counts": {
+              "Hole": 7
+            },
+            "usage": {
+              "model": "claude-opus-5-5",
+              "input_tokens": 6207,
+              "output_tokens": 686,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -3559,22 +4380,26 @@
           "size_kb": 95.1,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "splined_shaft.png",
-      "seconds": 3.56,
+      "seconds": 5.14,
       "result": {
         "success": true,
         "features": [
           "Spline",
           "Step",
           "Turning",
-          "Chamfer",
           "Fillet",
+          "Chamfer",
           "Face"
         ],
         "rejected_features": [],
@@ -3582,16 +4407,16 @@
           "Spline": 2,
           "Step": 2,
           "Turning": 2,
-          "Chamfer": 2,
           "Fillet": 2,
+          "Chamfer": 2,
           "Face": 2
         },
         "unanimous_features": [
           "Spline",
           "Step",
           "Turning",
-          "Chamfer",
           "Fillet",
+          "Chamfer",
           "Face"
         ],
         "partial_features": [],
@@ -3601,20 +4426,20 @@
             "annotation: SPLINE 6 x 26 x 30 (ISO 14)"
           ],
           "Step": [
-            "geometry: three diameters along shaft",
+            "geometry: three diameters in front view",
             "annotation: three diameters along shaft"
           ],
           "Turning": [
-            "geometry: cylindrical \u00d840 and end sections",
+            "geometry: \u00d840 cylindrical body",
             "annotation: \u00d840 cylindrical body"
           ],
-          "Chamfer": [
-            "geometry: C1 note at right end",
-            "annotation: C1 at right end"
-          ],
           "Fillet": [
-            "geometry: R2 at spline shoulder",
+            "geometry: R2 at shoulder",
             "annotation: R2 at shoulder"
+          ],
+          "Chamfer": [
+            "geometry: C1 at right end",
+            "annotation: C1 at right end"
           ],
           "Face": [
             "geometry: flat shaft end faces",
@@ -3637,7 +4462,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Stepped steel shaft with 6-spline end, R2 fillet, C1 chamfer, 170 long.",
+        "notes": "Stepped splined steel shaft with ISO 14 spline, R2 fillet and C1 chamfer.",
         "passes_succeeded": 2,
         "instances": {},
         "counts": {},
@@ -3653,16 +4478,17 @@
               "Spline",
               "Step",
               "Turning",
-              "Chamfer",
               "Fillet",
+              "Chamfer",
               "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 345,
+              "input_tokens": 6198,
+              "output_tokens": 323,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -3680,11 +4506,12 @@
               "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 343,
+              "input_tokens": 6207,
+              "output_tokens": 342,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -3703,22 +4530,26 @@
           "size_kb": 48.0,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "stepped_shaft_with_retaining_groove.png",
-      "seconds": 3.41,
+      "seconds": 3.71,
       "result": {
         "success": true,
         "features": [
           "Turning",
           "Step",
           "Groove",
-          "Fillet",
           "Chamfer",
+          "Fillet",
           "Face",
           "Undercut"
         ],
@@ -3727,8 +4558,8 @@
           "Turning": 2,
           "Step": 2,
           "Groove": 2,
-          "Fillet": 2,
           "Chamfer": 2,
+          "Fillet": 2,
           "Face": 2,
           "Undercut": 1
         },
@@ -3736,8 +4567,8 @@
           "Turning",
           "Step",
           "Groove",
-          "Fillet",
           "Chamfer",
+          "Fillet",
           "Face"
         ],
         "partial_features": [
@@ -3745,31 +4576,31 @@
         ],
         "evidence": {
           "Turning": [
-            "geometry: cylindrical shaft sections \u00d830, \u00d842",
-            "annotation: cylindrical shaft, front and end view"
+            "geometry: cylindrical shaft outline in front view",
+            "annotation: cylindrical \u00d830 and \u00d842 sections"
           ],
           "Step": [
-            "geometry: multiple diameters \u00d830, \u00d842, right end",
-            "annotation: \u00d830 and \u00d842 diameters, shoulders"
+            "geometry: \u00d830, \u00d842 and smaller diameters",
+            "annotation: multiple diameters \u00d830, \u00d842, right journal"
           ],
           "Groove": [
             "geometry: RETAINING RING GROOVE 3 WIDE x \u00d836",
             "annotation: RETAINING RING GROOVE 3 WIDE x \u00d836"
           ],
-          "Fillet": [
-            "geometry: R2 callout at shoulder",
-            "annotation: R2 callout at shoulder"
-          ],
           "Chamfer": [
             "geometry: C1 callout at right end",
-            "annotation: C1 callout on shaft end"
+            "annotation: C1 at right end"
+          ],
+          "Fillet": [
+            "geometry: R2 callout at shoulder",
+            "annotation: R2 at shoulder"
           ],
           "Face": [
             "geometry: flat shaft end faces",
             "annotation: flat shaft end faces"
           ],
           "Undercut": [
-            "geometry: narrow groove next to shoulder"
+            "geometry: narrow ring groove next to shoulder"
           ]
         },
         "part_type": "rotational",
@@ -3788,7 +4619,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Stepped steel shaft with retaining ring groove, R2 fillet and C1 chamfers. (combined from 2 passes; not every feature was seen in every pass)",
+        "notes": "Stepped steel shaft with retaining ring groove, R2 fillet and C1 chamfer. (combined from 2 passes; not every feature was seen in every pass)",
         "passes_succeeded": 2,
         "instances": {},
         "counts": {},
@@ -3804,17 +4635,18 @@
               "Turning",
               "Step",
               "Groove",
-              "Fillet",
               "Chamfer",
+              "Fillet",
               "Face",
               "Undercut"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 391,
+              "input_tokens": 6198,
+              "output_tokens": 386,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -3827,16 +4659,17 @@
               "Turning",
               "Step",
               "Groove",
-              "Chamfer",
               "Fillet",
+              "Chamfer",
               "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 357,
+              "input_tokens": 6207,
+              "output_tokens": 356,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -3855,14 +4688,18 @@
           "size_kb": 60.5,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "tapered_sleeve.png",
-      "seconds": 4.13,
+      "seconds": 5.0,
       "result": {
         "success": true,
         "features": [
@@ -3893,11 +4730,11 @@
         "partial_features": [],
         "evidence": {
           "Taper": [
-            "geometry: TAPER 1:7 \u00d860 -> \u00d844",
+            "geometry: TAPER 1:7 \u00d860 -> \u00d844 callout",
             "annotation: TAPER 1:7 (\u00d860 -> \u00d844)"
           ],
           "Chamfer": [
-            "geometry: C1.5 BOTH ENDS",
+            "geometry: C1.5 BOTH ENDS note",
             "annotation: C1.5 BOTH ENDS"
           ],
           "Hole": [
@@ -3905,15 +4742,15 @@
             "annotation: \u00d825 THRU, circle in end view"
           ],
           "Bore": [
-            "geometry: \u00d825 through bore, dashed lines",
-            "annotation: \u00d825 through bore of sleeve"
+            "geometry: \u00d825 through bore of sleeve",
+            "annotation: \u00d825 through bore in sleeve"
           ],
           "Face": [
             "geometry: flat end faces both ends",
             "annotation: flat end faces both ends"
           ],
           "Turning": [
-            "geometry: lathe-turned conical sleeve outer surface",
+            "geometry: lathe-turned conical sleeve body",
             "annotation: lathe-turned conical sleeve"
           ]
         },
@@ -3933,7 +4770,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Brass tapered sleeve, 1:7 taper from \u00d860 to \u00d844, \u00d825 through bore, C1.5 chamfers.",
+        "notes": "Brass tapered sleeve, 1:7 taper \u00d860 to \u00d844, \u00d825 through bore, C1.5 chamfers.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
@@ -3944,7 +4781,11 @@
                 1327.0,
                 615.5
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 25.0,
+                "through": true
+              }
             }
           ]
         },
@@ -3977,13 +4818,21 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 25.0,
+                  "through": true
+                }
+              ]
+            },
             "counts": {
               "Hole": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 395,
+              "input_tokens": 6198,
+              "output_tokens": 424,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -3994,9 +4843,9 @@
             "success": true,
             "features": [
               "Taper",
+              "Chamfer",
               "Hole",
               "Bore",
-              "Chamfer",
               "Face",
               "Turning"
             ],
@@ -4010,13 +4859,21 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 25.0,
+                  "through": true
+                }
+              ]
+            },
             "counts": {
               "Hole": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 405,
+              "input_tokens": 6207,
+              "output_tokens": 424,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -4035,14 +4892,18 @@
           "size_kb": 63.9,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "threaded_shaft_with_relief_groove.png",
-      "seconds": 4.79,
+      "seconds": 3.62,
       "result": {
         "success": true,
         "features": [
@@ -4083,19 +4944,19 @@
             "annotation: \u00d836 cylindrical body in front view"
           ],
           "Step": [
-            "geometry: \u00d836 body stepping to M20 shank",
+            "geometry: \u00d836 to M20 shoulder",
             "annotation: \u00d836 to M20 shoulder"
           ],
           "Thread": [
-            "geometry: callout M20x1.5, partial arc end view",
+            "geometry: note M20x1.5, partial arc end view",
             "annotation: callout M20x1.5"
           ],
           "Fillet": [
-            "geometry: callout R2.5 at shoulder",
+            "geometry: note R2.5 at shoulder",
             "annotation: callout R2.5 at shoulder"
           ],
           "Groove": [
-            "geometry: RELIEF 4 x \u00d818 note",
+            "geometry: RELIEF 4 x \u00d818",
             "annotation: RELIEF 4 x \u00d818"
           ],
           "Undercut": [
@@ -4107,7 +4968,7 @@
             "annotation: angled edge at thread end"
           ],
           "Face": [
-            "geometry: flat end faces of shaft",
+            "geometry: flat shaft end faces",
             "annotation: flat end faces of shaft"
           ]
         },
@@ -4127,7 +4988,7 @@
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Stepped titanium shaft with M20x1.5 thread, relief groove and R2.5 shoulder fillet.",
+        "notes": "Titanium stepped shaft with M20x1.5 thread, 4x\u00d818 relief groove and R2.5 fillet.",
         "passes_succeeded": 2,
         "instances": {},
         "counts": {},
@@ -4150,11 +5011,12 @@
               "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 414,
+              "input_tokens": 6198,
+              "output_tokens": 416,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -4174,11 +5036,12 @@
               "Face"
             ],
             "instances": {},
+            "instance_sizes": {},
             "counts": {},
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 410,
+              "input_tokens": 6207,
+              "output_tokens": 413,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -4197,14 +5060,18 @@
           "size_kb": 55.4,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
     },
     {
       "image": "v_belt_pulley.png",
-      "seconds": 4.66,
+      "seconds": 5.55,
       "result": {
         "success": true,
         "features": [
@@ -4214,8 +5081,7 @@
           "Keyway",
           "Groove",
           "Turning",
-          "Face",
-          "Taper"
+          "Face"
         ],
         "rejected_features": [],
         "sample_agreement": {
@@ -4225,8 +5091,7 @@
           "Keyway": 2,
           "Groove": 2,
           "Turning": 2,
-          "Face": 2,
-          "Taper": 1
+          "Face": 2
         },
         "unanimous_features": [
           "Hole",
@@ -4237,40 +5102,35 @@
           "Turning",
           "Face"
         ],
-        "partial_features": [
-          "Taper"
-        ],
+        "partial_features": [],
         "evidence": {
           "Hole": [
-            "geometry: center bore circle in end view",
-            "annotation: \u00d825 H7 THRU bore, end view circle"
+            "geometry: \u00d825 H7 THRU bore circle",
+            "annotation: \u00d825 H7 THRU bore circle"
           ],
           "Bore": [
-            "geometry: \u00d825 H7 THRU callout",
-            "annotation: \u00d825 H7 through bore"
+            "geometry: \u00d825 H7 THRU dashed lines in section",
+            "annotation: \u00d825 H7 THRU callout"
           ],
           "Reamed_Hole": [
             "geometry: H7 tolerance on \u00d825 bore",
             "annotation: H7 tolerance on \u00d825"
           ],
           "Keyway": [
-            "geometry: KEYWAY 8 x 3.3 note",
-            "annotation: KEYWAY 8 x 3.3 in bore"
+            "geometry: KEYWAY 8 x 3.3 in end view",
+            "annotation: KEYWAY 8 x 3.3 in end view"
           ],
           "Groove": [
             "geometry: V-GROOVE SPA 38\u00b0 in section",
             "annotation: V-GROOVE SPA 38\u00b0 in section"
           ],
           "Turning": [
-            "geometry: outer cylindrical pulley rim",
+            "geometry: cylindrical outer rim of pulley",
             "annotation: outer cylindrical pulley rim"
           ],
           "Face": [
-            "geometry: Ra 1.6 finish symbol",
+            "geometry: Ra 1.6 surface finish symbol",
             "annotation: Ra 1.6 surface finish symbol"
-          ],
-          "Taper": [
-            "geometry: 38\u00b0 conical groove flanks"
           ]
         },
         "part_type": "rotational",
@@ -4284,23 +5144,27 @@
           "diameter_mm": null,
           "length_mm": null,
           "width_mm": null,
-          "depth_mm": 3.3
+          "depth_mm": null
         },
         "warnings": [],
         "confidence": "high",
         "model_confidence": "high",
-        "notes": "Cast iron V-belt pulley with SPA groove, \u00d825 H7 bore and 8x3.3 keyway. (combined from 2 passes; not every feature was seen in every pass)",
+        "notes": "Single-groove SPA V-belt pulley with keyed \u00d825 H7 bore.",
         "passes_succeeded": 2,
         "instances": {
           "Hole": [
             {
               "box": [
                 1166.0,
-                500.0,
+                494.5,
                 1282.0,
                 615.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "diameter_mm": 25.0,
+                "through": true
+              }
             }
           ],
           "Keyway": [
@@ -4311,7 +5175,11 @@
                 1244.0,
                 505.0
               ],
-              "passes": 2
+              "passes": 2,
+              "size": {
+                "depth_mm": 3.3,
+                "width_mm": 8.0
+              }
             }
           ]
         },
@@ -4334,14 +5202,13 @@
               "Keyway",
               "Groove",
               "Turning",
-              "Face",
-              "Taper"
+              "Face"
             ],
             "instances": {
               "Hole": [
                 [
                   1166.0,
-                  500.0,
+                  489.0,
                   1282.0,
                   615.0
                 ]
@@ -4355,14 +5222,28 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 25.0,
+                  "through": true
+                }
+              ],
+              "Keyway": [
+                {
+                  "depth_mm": 3.3,
+                  "width_mm": 8.0
+                }
+              ]
+            },
             "counts": {
               "Hole": 1,
               "Keyway": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5735,
-              "output_tokens": 482,
+              "input_tokens": 6198,
+              "output_tokens": 523,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -4398,14 +5279,28 @@
                 ]
               ]
             },
+            "instance_sizes": {
+              "Hole": [
+                {
+                  "diameter_mm": 25.0,
+                  "through": true
+                }
+              ],
+              "Keyway": [
+                {
+                  "depth_mm": 3.3,
+                  "width_mm": 8.0
+                }
+              ]
+            },
             "counts": {
               "Hole": 1,
               "Keyway": 1
             },
             "usage": {
               "model": "claude-opus-5-5",
-              "input_tokens": 5744,
-              "output_tokens": 451,
+              "input_tokens": 6207,
+              "output_tokens": 503,
               "stop_reason": "end_turn"
             },
             "error": null,
@@ -4424,7 +5319,11 @@
           "size_kb": 80.6,
           "warnings": [],
           "sent_width": 1753,
-          "sent_height": 1240
+          "sent_height": 1240,
+          "box_frame": [
+            1753,
+            1240
+          ]
         },
         "cached": false
       }
