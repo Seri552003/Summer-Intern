@@ -203,7 +203,7 @@ What the numbers show:
 - **The union helps the weaker reader and hurts the stronger one.** For Qwen, the union recovered every feature the geometry pass missed (recall 92.9 % → 95.7 %). Claude missed nothing in either pass, so the union only added the geometry pass's three false positives; for Claude, the annotation pass alone is both more accurate and half the cost. The right consensus setting depends on the model, so the extractor now uses the union for Qwen and the annotation pass alone for Claude.
 - **Remaining errors:**
   - Qwen missed **Face** on 3 drawings where a faced surface is shown only by a surface-finish symbol, and reported **Fillet** on 3 drawings with rounded shapes that are not fillets (rounded keyway ends, gear teeth).
-  - Claude's false positives are borderline readings: **Eccentric** on the cam disc, **Slot** for the keyed shaft's keyway, **Undercut** for a retaining groove and **Taper** for the V-belt groove. The labels were not changed after the run, so they are counted as errors.
+  - Claude's false positives are borderline readings: **Eccentric** on the cam disc, **Slot** for the keyed shaft's keyway and **Undercut** for a retaining groove (an earlier run also read **Taper** for the V-belt groove). The labels were not changed after the run, so they are counted as errors.
 - **Limits:** the drawings are synthetic, drawn by `generate_test_drawings.py`, clean and of one sheet size. Real scans, hand sketches and large dense sheets are expected to be harder, especially for counting. The two tools below test those cases.
 
 ### Large Sheets (tiling)
